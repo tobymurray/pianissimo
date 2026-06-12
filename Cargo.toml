@@ -1,0 +1,14 @@
+[package]
+name = "pianissimo"
+version = "0.1.0"
+edition = "2021"
+description = "Auto-record MIDI from a Roland FP-10, toggled from the piano's lowest key"
+
+[dependencies]
+midir = "0.10"
+midly = "0.5"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+
+[profile.release]
+opt-level = 2
+strip = true

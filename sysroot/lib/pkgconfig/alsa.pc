@@ -1,0 +1,11 @@
+# prefix is resolved relative to this .pc file (pkgconf/pkg-config builtin),
+# so it works wherever the repo lives -- no absolute path baked in.
+prefix=${pcfiledir}/../..
+libdir=${prefix}/lib
+includedir=${prefix}/include
+
+Name: alsa
+Description: ALSA (vendored from the Pi for cross-linking)
+Version: 1.2.14
+Libs: -L${libdir} -lasound
+Cflags: -I${includedir}

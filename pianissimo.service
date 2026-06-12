@@ -1,0 +1,23 @@
+[Unit]
+Description=pianissimo — MIDI auto-recorder for the Roland FP-10
+After=sound.target
+# The daemon polls for the piano itself, so it needs no device dependency and
+# must never be rate-limited out of restarting.
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+# __DEPLOY_USER__ is substituted with the target account by deploy.sh.
+User=__DEPLOY_USER__
+Group=audio
+# HOME is set automatically by systemd from the User= account, and recordings
+# default to ~/recordings. Optional tuning:
+#   Environment=PIANISSIMO_REC_DIR=%h/recordings
+#   Environment=PIANISSIMO_LOW_NOTE=21
+#   Environment=PIANISSIMO_HOLD_SECONDS=3.0
+ExecStart=/home/__DEPLOY_USER__/.local/bin/pianissimo
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

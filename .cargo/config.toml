@@ -1,0 +1,10 @@
+# Cross-compile config for the Raspberry Pi (aarch64).
+# `cargo build --release` is wired to target the Pi by default (see [build]).
+# The aarch64 libasound we link against is vendored under ./sysroot (pulled
+# from the Pi); see build.sh which exports the matching PKG_CONFIG_* vars.
+
+[build]
+target = "aarch64-unknown-linux-gnu"
+
+[target.aarch64-unknown-linux-gnu]
+linker = "aarch64-linux-gnu-gcc"
