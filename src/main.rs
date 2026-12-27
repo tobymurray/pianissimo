@@ -36,7 +36,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use chrono::{DateTime, Local};
+use jiff::{civil::DateTime, ZonedDateTime};
 use midir::{Ignore, MidiInput, MidiInputPort, MidiOutput, MidiOutputConnection, MidiOutputPort};
 use midly::{
     num::{u14, u15, u24, u28, u4},
@@ -98,7 +98,7 @@ impl Config {
 }
 
 fn log(msg: &str) {
-    println!("[{}] {}", Local::now().format("%Y-%m-%d %H:%M:%S"), msg);
+    println!("[{}] {msg}", ZonedDateTime::now().strftime("%Y-%m-%d %H:%M:%S"));
 }
 
 /// A captured MIDI event: when it happened plus the parsed channel message.
@@ -153,7 +153,7 @@ enum Toggle {
     None,
     Started,
     /// Stopped with a recording to write (wall-clock start + events).
-    Stopped(DateTime<Local>, Vec<Event>),
+    Stopped(DateTime, Vec<Event>),
     /// Stopped, but nothing musical was captured.
     StoppedEmpty,
     /// Delete-last gesture fired (handled by the caller against its last-saved file).
@@ -167,7 +167,7 @@ struct Recorder {
     recording: bool,
     events: Vec<Event>,
     rec_start: Instant,
-    rec_start_wall: DateTime<Local>,
+    rec_start_wall: DateTime,
     held: BTreeSet<u8>,          // notes currently down (excludes the toggle key)
     low_since: Option<Instant>,  // when the record-toggle key went down, if it's down
     low_blocked: bool,           // another note arrived -> not a gesture
@@ -185,7 +185,7 @@ impl Recorder {
             recording: false,
             events: Vec::new(),
             rec_start: Instant::now(),
-            rec_start_wall: Local::now(),
+            rec_start_wall: ZonedDateTime::now().datetime(),
             held: BTreeSet::new(),
             low_since: None,
             low_blocked: false,
@@ -286,7 +286,7 @@ impl Recorder {
         self.events.clear();
         self.held.clear();
         self.rec_start = now;
-        self.rec_start_wall = Local::now();
+        self.rec_start_wall = ZonedDateTime::now().datetime();
         log("recording STARTED");
     }
 
@@ -336,7 +336,7 @@ impl Recorder {
 /// Write captured events to a date-organised Standard MIDI File. Returns the path.
 fn write_smf(
     rec_dir: &Path,
-    start_wall: DateTime<Local>,
+    start_wall: DateTime,
     mut events: Vec<Event>,
 ) -> std::io::Result<PathBuf> {
     events.sort_by_key(|e| e.at); // stable order by capture time
@@ -349,7 +349,7 @@ fn write_smf(
         .map(|e| e.at)
         .unwrap_or_else(Instant::now);
 
-    let name = format!("FP-10 {}", start_wall.format("%Y-%m-%d %H:%M:%S")).into_bytes();
+    let name = format!("FP-10 {}", start_wall.strftime("%Y-%m-%d %H:%M:%S")).into_bytes();
 
     let mut track: Vec<TrackEvent> = Vec::with_capacity(events.len() + 3);
     track.push(TrackEvent {
@@ -380,12 +380,37 @@ fn write_smf(
     };
 
     let folder = rec_dir
-        .join(start_wall.format("%Y").to_string())
-        .join(start_wall.format("%Y-%m-%d").to_string());
+        .join(start_wall.strftime("%Y").to_string())
+        .join(start_wall.strftime("%Y-%m-%d").to_string());
     std::fs::create_dir_all(&folder)?;
-    let path = folder.join(format!("{}.mid", start_wall.format("%Y-%m-%d_%H-%M-%S")));
+    let path = folder.join(format!("{}.mid", start_wall.strftime("%Y-%m-%d_%H-%M-%S")));
     smf.save(&path)?;
     Ok(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recording_keeps_local_timestamp_in_path_and_track_name() {
+        let start: ZonedDateTime = "2026-12-31T23:58:07-05:00[America/Toronto]".parse().unwrap();
+        let rec_dir = env::temp_dir().join(format!("pianissimo-timestamp-{}", std::process::id()));
+        std::fs::create_dir(&rec_dir).unwrap();
+        let path = write_smf(&rec_dir, start.datetime(), Vec::new()).unwrap();
+        let contents = std::fs::read(&path).unwrap();
+        std::fs::remove_dir_all(&rec_dir).unwrap();
+
+        assert_eq!(
+            path,
+            rec_dir.join("2026/2026-12-31/2026-12-31_23-58-07.mid")
+        );
+        let smf = Smf::parse(&contents).unwrap();
+        assert_eq!(
+            smf.tracks[0][1].kind,
+            TrackEventKind::Meta(MetaMessage::TrackName(b"FP-10 2026-12-31 23:58:07")),
+        );
+    }
 }
 
 /// Move a recording into `<rec_dir>/.trash/` (recoverable). Returns the new path.

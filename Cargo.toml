@@ -7,7 +7,7 @@ description = "Auto-record MIDI from a Roland FP-10, toggled from the piano's lo
 [dependencies]
 midir = "0.11.2"
 midly = "0.5"
-chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+jiff = "1.1.1"
 
 [profile.release]
 opt-level = 2
