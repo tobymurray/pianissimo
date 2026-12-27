@@ -5,7 +5,7 @@ edition = "2021"
 description = "Auto-record MIDI from a Roland FP-10, toggled from the piano's lowest key"
 
 [dependencies]
-midir = "0.10"
+midir = "0.11.2"
 midly = "0.5"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 
