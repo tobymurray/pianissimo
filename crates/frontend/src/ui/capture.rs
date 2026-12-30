@@ -1,7 +1,9 @@
 use leptos::prelude::*;
 use pianissimo_domain::{CaptureCommand, ExerciseCapture, Piano};
 
-use super::{operation, Live};
+use crate::accidentals::lesson_text;
+
+use super::{comment::CommentField, operation, Live};
 
 #[derive(Clone, Copy)]
 pub struct CaptureUi {
@@ -53,7 +55,7 @@ pub fn RecordButton(capture: CaptureUi) -> impl IntoView {
                         on:click=move |_| capture.send(CaptureCommand::Stop { exercise: exercise.clone() })>
                         "Stop recording"
                     </button>
-                    {other_exercise.then(|| view! { <span class="capture-context">{move || current.get().map(|link| link.exercise_title)}</span> })}
+                    {other_exercise.then(|| view! { <span class="capture-context">{move || current.get().map(|link| lesson_text(&link.exercise_title).into_owned())}</span> })}
                 }.into_any();
             }
             if selected.get().is_some() {
@@ -85,14 +87,18 @@ pub fn TakeReview(capture: CaptureUi) -> impl IntoView {
     });
     view! {
         {move || match outcome.get() {
-            Some(ExerciseCapture::Saved { exercise, id }) => {
+            Some(ExerciseCapture::Saved { exercise, id, take_number, .. }) => {
                 let keep_id = id.clone();
+                let comment_id = id.clone();
                 view! {
                     <div class="take-review" aria-label="Review exercise take" role="group">
                         <div class="take-description" role="status">
-                            <strong>"Take saved"</strong>
-                            <span>{exercise.exercise_title}</span>
+                            <strong>{format!("Take {take_number} saved")}</strong>
+                            <span>{lesson_text(&exercise.exercise_title).into_owned()}</span>
                         </div>
+                        <CommentField label="Comment on this take (optional)" saved=None
+                            path="/recordings/capture"
+                            request=move |comment| CaptureCommand::Comment { id: comment_id.clone(), comment } />
                         <div class="take-decisions">
                             <button disabled=move || !capture.available()
                                 on:click=move |_| capture.send(CaptureCommand::Keep { id: keep_id.clone() })>

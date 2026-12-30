@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use pianissimo_domain::{CaptureCommand, Recorder};
+use pianissimo_domain::{CaptureCommand, ContextUpdate, Recorder, STORED_LESSON_LIMIT};
 use piano_sysex::fp10::{Meter, Tempo, Volume};
 use serde_json::{json, Value};
 
@@ -17,7 +17,8 @@ use crate::SHUTDOWN;
 
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(6);
 const IO_TIMEOUT: Duration = Duration::from_millis(500);
-const MAX_LINE: usize = 2048;
+// A practice context embeds a complete exercise.
+const MAX_LINE: usize = STORED_LESSON_LIMIT;
 
 pub type Requests = Arc<Mutex<Option<mpsc::SyncSender<Request>>>>;
 pub type Observed = Arc<Mutex<Recorder>>;
@@ -169,6 +170,7 @@ fn parse(line: &str) -> Result<Command, String> {
 fn read_command(stream: &mut UnixStream) -> Result<String, String> {
     let deadline = Instant::now() + IO_TIMEOUT;
     let mut line = Vec::new();
+    let mut chunk = [0; 8192];
     while line.len() < MAX_LINE && Instant::now() < deadline {
         stream
             .set_read_timeout(Some(
@@ -177,14 +179,18 @@ fn read_command(stream: &mut UnixStream) -> Result<String, String> {
                     .max(Duration::from_millis(1)),
             ))
             .map_err(|e| e.to_string())?;
-        let mut byte = [0];
-        stream
-            .read_exact(&mut byte)
-            .map_err(|e| format!("reading command: {e}"))?;
-        if byte[0] == b'\n' {
+        let count = match stream.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(count) => count,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(format!("reading command: {e}")),
+        };
+        // Each connection carries one command, so nothing follows the newline.
+        let end = chunk[..count].iter().position(|byte| *byte == b'\n');
+        line.extend_from_slice(&chunk[..end.unwrap_or(count)]);
+        if end.is_some() {
             return String::from_utf8(line).map_err(|_| "command must be UTF-8".into());
         }
-        line.push(byte[0]);
     }
     Err("command too long or incomplete".into())
 }
@@ -200,12 +206,15 @@ fn serve(
     if line.as_deref().is_ok_and(|line| line == "observe") {
         return writeln!(stream, "{}", json!(&*observed.lock().unwrap()));
     }
-    if let Some(payload) = line
-        .as_deref()
-        .ok()
-        .and_then(|line| line.strip_prefix("capture "))
-    {
-        let result = capture_command(capture, payload);
+    let recorder_command = line.as_deref().ok().and_then(|line| {
+        Some(match line.split_once(' ')? {
+            ("capture", payload) => capture_command(payload),
+            ("context", payload) => context_command(payload),
+            _ => return None,
+        })
+    });
+    if let Some(command) = recorder_command {
+        let result = command.and_then(|command| send_to_recorder(capture, command));
         let reply = match result {
             Ok(()) => json!({"ok": true}),
             Err(message) => json!({"ok": false, "error": message}),
@@ -242,19 +251,35 @@ fn serve(
     writeln!(stream, "{reply}")
 }
 
-fn capture_command(
-    queue: &mpsc::SyncSender<exercise_capture::Request>,
-    payload: &str,
-) -> Result<(), String> {
+fn capture_command(payload: &str) -> Result<exercise_capture::Command, String> {
     let command: CaptureCommand = serde_json::from_str(payload)
         .map_err(|error| format!("Invalid capture command: {error}"))?;
     command.validate()?;
+    Ok(exercise_capture::Command::Capture(command))
+}
+
+fn context_command(payload: &str) -> Result<exercise_capture::Command, String> {
+    let update: ContextUpdate = serde_json::from_str(payload)
+        .map_err(|error| format!("Invalid practice context: {error}"))?;
+    if let Some(context) = &update.context {
+        // The IDs become part of a file name.
+        context.link().validate()?;
+    }
+    Ok(exercise_capture::Command::Context(Box::new(update)))
+}
+
+fn send_to_recorder(
+    queue: &mpsc::SyncSender<exercise_capture::Request>,
+    command: exercise_capture::Command,
+) -> Result<(), String> {
     let (reply, response) = mpsc::channel();
+    let received = Instant::now();
     queue
         .try_send(exercise_capture::Request {
             command,
             reply,
-            deadline: Instant::now() + COMMAND_TIMEOUT,
+            received,
+            deadline: received + COMMAND_TIMEOUT,
         })
         .map_err(|_| "The recorder is busy or offline.")?;
     response

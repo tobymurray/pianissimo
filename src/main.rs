@@ -13,7 +13,8 @@
 //!
 //! The control gestures themselves are never written into the recording, and
 //! leading and trailing silence are trimmed: the file starts at the first
-//! played note and ends at the last note-off (or last sounding event).
+//! captured event and ends at the last one. A key or pedal still down when
+//! recording stops is released at that moment.
 //!
 //! Delete only removes the *most recent* file, and only within a short window
 //! of it being saved (default 60s) -- older takes are locked in. Deleted files
@@ -33,8 +34,8 @@ mod agent;
 mod control;
 mod exercise_capture;
 mod metronome;
+mod metronome_log;
 mod midi;
-mod practice;
 mod recording;
 
 use std::env;
@@ -46,6 +47,7 @@ use std::time::{Duration, Instant};
 use jiff::ZonedDateTime;
 use pianissimo_domain::ExerciseCapture;
 
+use metronome_log::Observations;
 use recording::{Recorder, Toggle};
 
 const CHIRP_RISING: [u8; 3] = [84, 88, 91]; // C6 E6 G6  -> started
@@ -127,14 +129,14 @@ fn run_session(
     else {
         return Ok(());
     };
-    let practice = Arc::new(Mutex::new(practice::Practice::default()));
+    let metronome_log = Arc::new(Mutex::new(metronome_log::MetronomeLog::default()));
     observed.lock().unwrap().piano = pianissimo_domain::Piano::Connecting;
     let (sender, receiver) = std::sync::mpsc::sync_channel(1);
-    let worker_practice = practice.clone();
+    let worker_log = metronome_log.clone();
     let worker_observed = observed.clone();
     let worker = std::thread::Builder::new()
         .name("pianissimo-metronome".into())
-        .spawn(move || metronome::run(sysex, worker_practice, worker_observed, receiver));
+        .spawn(move || metronome::run(sysex, worker_log, worker_observed, receiver));
     if worker.is_ok() {
         *requests.lock().unwrap() = Some(sender);
     } else if let Err(error) = &worker {
@@ -154,24 +156,26 @@ fn run_session(
             capture.next_request()
         };
         let mut request_result = Ok(());
-        let request = request.and_then(|request| {
-            if let Some(result) =
-                capture.review(&request.command, &cfg.rec_dir, last_saved, observed)
-            {
-                let _ = request.reply.send(result);
-                None
-            } else {
-                Some(request)
+        let command = request.and_then(|request| {
+            match capture.handle(&request, &cfg.rec_dir, last_saved, observed) {
+                Some(result) => {
+                    let _ = request.reply.send(result);
+                    None
+                }
+                None => match request.command {
+                    exercise_capture::Command::Capture(command) => Some((command, request.reply)),
+                    exercise_capture::Command::Context(_) => None,
+                },
             }
         });
-        let (toggle, timeline) = {
-            let mut practice = practice.lock().unwrap();
+        let (toggle, observations) = {
+            let mut metronome_log = metronome_log.lock().unwrap();
             let mut recorder = recorder.lock().unwrap();
             let now = Instant::now();
             let toggle = if shutdown || disconnected {
                 recorder.stop(now)
-            } else if let Some(request) = &request {
-                match capture.control(&request.command, &mut recorder, now) {
+            } else if let Some((command, _)) = &command {
+                match capture.control(command, &mut recorder, now) {
                     Ok(toggle) => toggle,
                     Err(error) => {
                         request_result = Err(error);
@@ -181,15 +185,16 @@ fn run_session(
             } else {
                 recorder.poll_gesture(now)
             };
-            let timeline = match toggle {
+            let observations = match toggle {
                 Toggle::Started => {
-                    practice.start();
-                    None
+                    metronome_log.start();
+                    capture.begin(now);
+                    Observations::default()
                 }
-                Toggle::Stopped(_) | Toggle::StoppedEmpty => practice.stop(),
-                _ => None,
+                Toggle::Stopped(_) | Toggle::StoppedEmpty => metronome_log.stop(),
+                _ => Observations::default(),
             };
-            (toggle, timeline)
+            (toggle, observations)
         };
         match toggle {
             Toggle::None => {}
@@ -197,38 +202,43 @@ fn run_session(
                 {
                     let mut observed = observed.lock().unwrap();
                     observed.recording = true;
-                    if let Some(exercise) = &capture.active {
-                        observed.exercise_capture = Some(ExerciseCapture::Recording {
-                            exercise: exercise.clone(),
-                        });
+                    if let Some(exercise) = capture.active_link() {
+                        observed.exercise_capture = Some(ExerciseCapture::Recording { exercise });
                     }
                 }
                 connection.chirp(&CHIRP_RISING);
             }
             Toggle::StoppedEmpty | Toggle::Stopped(_) => {
-                let exercise = capture.active.take();
+                let link = capture.active_link();
                 let mut saved = false;
                 let outcome = if let Toggle::Stopped(take) = toggle {
-                    match recording::save(&cfg.rec_dir, take, timeline, exercise.as_ref()) {
+                    let practice = capture.finish(take.stop);
+                    match recording::save(&cfg.rec_dir, *take, &observations, practice.as_ref()) {
                         Ok(path) => {
                             log(&format!("recording STOPPED -> {}", path.display()));
                             *last_saved = Some((path.clone(), Instant::now()));
                             saved = true;
-                            exercise.map(|exercise| {
+                            practice.map(|practice| {
                                 let id = path.file_stem().unwrap().to_string_lossy().into_owned();
-                                capture.review_path = Some(path);
-                                ExerciseCapture::Saved { exercise, id }
+                                capture.saved(&practice, path);
+                                ExerciseCapture::Saved {
+                                    exercise: practice.link(),
+                                    id,
+                                    session_id: practice.session_id,
+                                    take_number: practice.take_number,
+                                }
                             })
                         }
                         Err(error) => {
                             let message = format!("Recording could not be saved: {error}");
                             log(&format!("write failed: {error}"));
                             request_result = Err(message.clone());
-                            exercise.map(|exercise| ExerciseCapture::Failed { exercise, message })
+                            link.map(|exercise| ExerciseCapture::Failed { exercise, message })
                         }
                     }
                 } else {
-                    exercise.map(|exercise| ExerciseCapture::Empty { exercise })
+                    capture.finish(Instant::now());
+                    link.map(|exercise| ExerciseCapture::Empty { exercise })
                 };
                 {
                     let mut observed = observed.lock().unwrap();
@@ -275,8 +285,8 @@ fn run_session(
                 }
             }
         }
-        if let Some(request) = request {
-            let _ = request.reply.send(request_result);
+        if let Some((_, reply)) = command {
+            let _ = reply.send(request_result);
         }
         if disconnected {
             log("piano disconnected");
@@ -353,6 +363,9 @@ fn main() {
         }
         capture.wait_to_reconnect(&cfg.rec_dir, &mut last_saved, &observed);
     }
+    // Fails any command still waiting for the recorder, which the control thread
+    // would otherwise sit out before it can be joined.
+    drop(capture);
     log("pianissimo stopped");
 }
 

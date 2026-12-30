@@ -2,6 +2,7 @@ mod http;
 mod instrument;
 mod practice;
 mod recordings;
+mod sessions;
 mod state;
 
 use std::{
@@ -9,13 +10,9 @@ use std::{
     net::SocketAddrV4,
     os::unix::fs::{DirBuilderExt, FileTypeExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
-    time::Duration,
 };
 
-use tokio::{
-    net::{TcpListener, UnixListener},
-    time::interval,
-};
+use tokio::net::{TcpListener, UnixListener};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -55,40 +52,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let tcp = TcpListener::bind(bind).await?;
     let (local, _socket_guard) = bind_local(&web_socket)?;
     eprintln!("pianissimo-web listening at http://{}/", tcp.local_addr()?);
-    tokio::spawn(async move {
-        let mut ticks = interval(Duration::from_millis(300));
-        ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        let mut missed = 0_u8;
-        loop {
-            ticks.tick().await;
-            if let Ok(_guard) = app.instrument_lock.try_lock() {
-                match instrument::observe(&app.daemon).await {
-                    Ok(next) => {
-                        missed = 0;
-                        app.model().observe_recorder(next);
-                        instrument::apply_exercise_tempo(&app).await;
-                    }
-                    Err(error) => {
-                        missed = missed.saturating_add(1);
-                        if missed >= 2
-                            || matches!(
-                                error.kind(),
-                                io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
-                            )
-                        {
-                            app.model()
-                                .observe_recorder(pianissimo_domain::Recorder::default());
-                        }
-                    }
-                }
-            }
-        }
-    });
+    tokio::spawn(instrument::follow(app.clone()));
     tokio::select! {
         result = axum::serve(tcp, router.clone().into_make_service_with_connect_info::<std::net::SocketAddr>()) => result?,
         result = axum::serve(local, router) => result?,
         _ = shutdown() => {}
     }
+    app.model().interrupt_session();
+    app.save_sessions().await?;
     Ok(())
 }
 

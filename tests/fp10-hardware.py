@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Run on the Pi with the FP-10 connected, aplaymidi installed, and the piano idle."""
 
+import io
 import json
 import os
 from pathlib import Path
@@ -12,6 +13,7 @@ import sys
 import tempfile
 import time
 import urllib.request
+import zipfile
 
 
 def wait_for(check, timeout=8):
@@ -156,9 +158,15 @@ def run(binary, directory, web_binary=None, assets=None):
             print("PASS: real metronome over HTTP, continuous recording while web server stopped, "
                   "recording state after web restart, MIDI download and practice metadata")
         sidecar = json.loads(midi.with_suffix(".json").read_text())
-        assert sidecar["version"] == 1
-        assert sidecar["metronome_at_start"]["bpm"] == 85
-        assert sidecar["metronome_at_start"]["running"] is False
+        assert sidecar["schema_version"] == 3 and sidecar["take_id"] == midi.stem
+        assert sidecar["session_id"] is None and sidecar["exercise"] is None  # No lesson is loaded.
+        before = sidecar["metronome_at_start"]
+        assert before["observed_at_us"] <= 0
+        assert before["state"]["bpm"] == 85 and before["state"]["running"] is False
+        assert sidecar["metronome_beats_us"] is None
+        assert sidecar["timing"]["metronome_beats"] == "unavailable"
+        assert all(change["not_before_us"] < change["observed_at_us"] <= sidecar["elapsed_us"]
+                   for change in sidecar["metronome_changes"])
         changes = [change["state"] for change in sidecar["metronome_changes"]]
         assert any(state["running"] and state["bpm"] == 90 for state in changes if state)
         assert any(state["running"] is False and state["bpm"] == 85 for state in changes if state)
@@ -188,7 +196,11 @@ def run(binary, directory, web_binary=None, assets=None):
                 saved = api("/state")["recorder"]["exercise_capture"]
                 assert saved["status"] == "saved" and saved["exercise"] == exercise
                 assert saved["id"].endswith("__hardware-test__even-pulse")
-                assert api(f"/recordings/{saved['id']}/metadata")["exercise"] == exercise
+                metadata = api(f"/recordings/{saved['id']}/metadata")
+                assert metadata["take_number"] == saved["take_number"]
+                assert metadata["session_id"] == api("/state")["practice"]["session_id"]
+                assert metadata["exercise"]["id"] == "even-pulse"
+                assert metadata["exercise"]["tempo"] == 76
                 return saved["id"]
 
             kept_by_default = record_exercise()
@@ -202,11 +214,25 @@ def run(binary, directory, web_binary=None, assets=None):
             explicitly_kept = record_exercise()
             api(capture_url, {"action": "keep", "id": explicitly_kept})
             assert "exercise_capture" not in api("/state")["recorder"]
-            assert {take["id"] for take in api("/recordings")} == {kept_by_default, explicitly_kept}
+            api(capture_url, {"action": "comment", "id": explicitly_kept, "comment": "Even."})
+            takes = {take["id"]: take for take in api("/recordings")}
+            assert takes.keys() == {kept_by_default, explicitly_kept}
+            assert takes[explicitly_kept]["comment"] == "Even."
+            # The web restart ended the first session, so numbering started again.
+            assert takes[kept_by_default]["take_number"] == 1
+            assert takes[explicitly_kept]["take_number"] == 2
+            session = takes[explicitly_kept]["session_id"]
+            with urllib.request.urlopen(f"{url}/sessions/{session}/export", timeout=10) as response:
+                with zipfile.ZipFile(io.BytesIO(response.read())) as archive:
+                    exported = json.loads(archive.read("session.json"))
+                    [take] = exported["takes"]
+                    assert take["midi_path"] == f"takes/even-pulse/{explicitly_kept}.mid"
+                    assert {take["midi_path"], take["metadata_path"]} <= set(archive.namelist())
+            assert take["take_id"] == explicitly_kept
             api("/lesson", method="DELETE")
             cli("tempo", "85")
             print("PASS: exercise tempo readback, linked capture, default keep, review after web restart, "
-                  "explicit keep, paired discard")
+                  "explicit keep, paired discard, comment, session export")
         stop(daemon)
         daemon = start()
         restarted = wait_for(status)

@@ -1,4 +1,7 @@
 mod capture;
+mod comment;
+mod ending;
+mod loading;
 mod metronome;
 mod practice;
 mod recordings;
@@ -9,7 +12,7 @@ use futures_util::{
     StreamExt,
 };
 use gloo_net::{
-    http::Request,
+    http::{Request, Response},
     websocket::{futures::WebSocket, Message},
 };
 use gloo_timers::future::TimeoutFuture;
@@ -38,6 +41,11 @@ fn now() -> f64 {
     window().performance().map_or(0.0, |clock| clock.now())
 }
 
+/// The browser clock counts in milliseconds.
+fn micros_since(start: f64, end: f64) -> u64 {
+    ((end - start).max(0.0) * 1000.0) as u64
+}
+
 fn connect(live: Live) {
     spawn_local(async move {
         let location = window().location();
@@ -58,6 +66,7 @@ fn connect(live: Live) {
                     };
                     match frame.event {
                         Event::Snapshot(state) => {
+                            let state = *state;
                             live.recorder.set(state.recorder);
                             live.selection.set(state.selection);
                             live.practice.set((state.practice, now()));
@@ -94,13 +103,8 @@ fn connect(live: Live) {
             }
             if live.connected.get_untracked() {
                 live.practice.update(|(practice, at)| {
-                    let elapsed = (now() - *at).max(0.0) as u64;
-                    if practice.session_running {
-                        practice.session_ms += elapsed;
-                    }
-                    if practice.phase == pianissimo_domain::PracticePhase::Active {
-                        practice.active_ms += elapsed;
-                    }
+                    let elapsed = micros_since(*at, now());
+                    *practice = std::mem::take(practice).after(elapsed);
                 });
                 live.connected.set(false);
             }
@@ -110,14 +114,37 @@ fn connect(live: Live) {
 }
 
 async fn post(path: &str, value: &impl serde::Serialize) -> Result<(), String> {
-    let response = Request::post(&format!("{API}{path}"))
+    let request = Request::post(&format!("{API}{path}"))
         .json(value)
-        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
+    send(request).await.map(drop)
+}
+
+async fn put(path: &str, value: &impl serde::Serialize) -> Result<(), String> {
+    let request = Request::put(&format!("{API}{path}"))
+        .json(value)
+        .map_err(|e| e.to_string())?;
+    send(request).await.map(drop)
+}
+
+async fn fetch<T: serde::de::DeserializeOwned>(path: &str) -> Result<T, String> {
+    let request = Request::get(&format!("{API}{path}"))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let response = send(request).await?;
+    response
+        .json()
+        .await
+        .map_err(|_| "Pianissimo sent an unreadable reply.".into())
+}
+
+async fn send(request: Request) -> Result<Response, String> {
+    let response = request
         .send()
         .await
         .map_err(|_| "Connection to Pianissimo was lost.".to_string())?;
     if response.ok() {
-        Ok(())
+        Ok(response)
     } else {
         let status = response.status();
         Err(response

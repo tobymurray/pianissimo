@@ -56,15 +56,14 @@ impl Connection {
             &port,
             "pianissimo-in",
             move |_, message, _| {
+                // Stamp before waiting for the recorder so contention cannot shift a note.
+                let at = Instant::now();
                 if message.starts_with(&[0xf0]) {
                     if message.len() <= 256 {
                         let _ = tx.try_send(message.to_vec());
                     }
                 } else if let Some((channel, msg)) = recording::parse(message) {
-                    recorder
-                        .lock()
-                        .unwrap()
-                        .handle(Instant::now(), channel, msg);
+                    recorder.lock().unwrap().handle(at, channel, msg);
                 }
             },
             (),

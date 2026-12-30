@@ -5,25 +5,13 @@ use std::{
 };
 
 use midly::{MetaMessage, Smf, Timing, TrackEventKind};
-use pianissimo_domain::{date_directory, ExerciseLink, Metronome, Recording, RecordingId};
-use serde::Deserialize;
+use pianissimo_domain::{date_directory, ExerciseLink, Recording, RecordingId, TakeMetadata};
 
 const RECENT: usize = 30;
-const MAX_METADATA: u64 = 16 * 1024 * 1024;
 const MAX_MIDI_FOR_DURATION: u64 = 16 * 1024 * 1024;
 
-#[derive(Deserialize)]
-struct Sidecar {
-    version: u32,
-    recording_started_at: String,
-    elapsed_us: u64,
-    exercise: Option<ExerciseLink>,
-    metronome_at_start: Option<Metronome>,
-    #[serde(default)]
-    metronome_changes: Vec<serde::de::IgnoredAny>,
-}
-
-pub fn list(root: &Path) -> io::Result<Vec<Recording>> {
+/// Every day folder that contains recordings, newest first.
+fn days(root: &Path) -> io::Result<Vec<(String, PathBuf)>> {
     let years = match directory(
         root,
         |name| name.len() == 4 && name.bytes().all(|byte| byte.is_ascii_digit()),
@@ -32,74 +20,159 @@ pub fn list(root: &Path) -> io::Result<Vec<Recording>> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         other => other?,
     };
-    let mut recent = Vec::new();
-    for (year, year_path) in years {
-        let days = directory(
-            &year_path,
+    let mut days = Vec::new();
+    for (year, path) in years {
+        days.extend(directory(
+            &path,
             |day| day.starts_with(&year) && date_directory(day),
             true,
-        )?;
-        for (day, day_path) in days {
-            let takes = directory(
-                &day_path,
-                |file| {
-                    file.strip_suffix(".mid")
-                        .and_then(RecordingId::parse)
-                        .is_some_and(|id| id.date() == day)
-                },
-                false,
-            )?;
-            for (filename, path) in takes {
-                let id = filename.trim_end_matches(".mid");
-                let metadata = path.with_extension("json");
-                let has_metadata = plain_file(&metadata);
-                let sidecar = if has_metadata {
-                    read_sidecar(&metadata)
-                        .ok()
-                        .filter(|sidecar| sidecar.version == 1)
-                } else {
-                    None
-                };
-                let recorded_at = sidecar.as_ref().map_or_else(
-                    || format!("{}T{}", &id[..10], id[11..19].replace('-', ":")),
-                    |sidecar| sidecar.recording_started_at.clone(),
-                );
-                let duration_ms = sidecar
-                    .as_ref()
-                    .map(|sidecar| sidecar.elapsed_us / 1000)
-                    .or_else(|| midi_duration(&path).ok());
-                let metronome_changes = sidecar
-                    .as_ref()
-                    .map(|sidecar| sidecar.metronome_changes.len());
-                let exercise = sidecar
-                    .as_ref()
-                    .and_then(|sidecar| sidecar.exercise.clone())
-                    .or_else(|| {
-                        RecordingId::parse(id)?
-                            .exercise
-                            .map(|(lesson, exercise)| ExerciseLink {
-                                lesson_id: lesson.into(),
-                                lesson_title: lesson.into(),
-                                exercise_id: exercise.into(),
-                                exercise_title: exercise.into(),
-                            })
-                    });
-                recent.push(Recording {
-                    id: id.into(),
-                    exercise,
-                    recorded_at,
-                    duration_ms,
-                    metronome_at_start: sidecar.and_then(|sidecar| sidecar.metronome_at_start),
-                    metronome_changes,
-                    has_metadata,
-                });
-                if recent.len() == RECENT {
-                    return Ok(recent);
-                }
+        )?);
+    }
+    Ok(days)
+}
+
+/// Published MIDI files from one day, newest first.
+fn takes(day: &str, path: &Path) -> io::Result<Vec<(String, PathBuf)>> {
+    directory(
+        path,
+        |file| {
+            file.strip_suffix(".mid")
+                .and_then(RecordingId::parse)
+                .is_some_and(|id| id.date() == day)
+        },
+        false,
+    )
+}
+
+pub fn list(root: &Path) -> io::Result<Vec<Recording>> {
+    let mut recent = Vec::new();
+    for (day, day_path) in days(root)? {
+        for (filename, path) in takes(&day, &day_path)? {
+            recent.push(describe(filename.trim_end_matches(".mid"), &path));
+            if recent.len() == RECENT {
+                return Ok(recent);
             }
         }
     }
     Ok(recent)
+}
+
+fn describe(id: &str, path: &Path) -> Recording {
+    let sidecar = path.with_extension("json");
+    let has_metadata = plain_file(&sidecar);
+    let metadata = fs::read(&sidecar)
+        .ok()
+        .filter(|_| has_metadata)
+        .and_then(|bytes| serde_json::from_slice::<TakeMetadata>(&bytes).ok());
+    let Some(metadata) = metadata else {
+        // The file itself still tells when, how long, and for which exercise.
+        return Recording {
+            id: id.into(),
+            recorded_at: format!("{}T{}", &id[..10], id[11..19].replace('-', ":")),
+            duration_ms: midi_duration(path).ok(),
+            metronome_at_start: None,
+            metronome_changes: None,
+            has_metadata,
+            exercise: RecordingId::parse(id).and_then(|id| id.exercise).map(
+                |(lesson, exercise)| ExerciseLink {
+                    lesson_id: lesson.into(),
+                    lesson_title: lesson.into(),
+                    exercise_id: exercise.into(),
+                    exercise_title: exercise.into(),
+                },
+            ),
+            session_id: None,
+            take_number: None,
+            comment: None,
+        };
+    };
+    Recording {
+        id: id.into(),
+        duration_ms: Some(metadata.elapsed_us / 1000),
+        exercise: metadata.link(),
+        metronome_at_start: metadata.metronome_at_start.map(|reading| reading.state),
+        metronome_changes: Some(metadata.metronome_changes.len()),
+        has_metadata,
+        session_id: metadata.session_id,
+        take_number: metadata.take_number,
+        recorded_at: metadata.recording_started_at,
+        comment: metadata.student_comments,
+    }
+}
+
+pub struct SessionTake {
+    pub exercise_id: String,
+    pub metadata: TakeMetadata,
+    pub json: Vec<u8>,
+    pub midi: Vec<u8>,
+}
+
+/// Takes of one session in the order they were recorded. The metadata files are
+/// authoritative, so takes discarded or deleted at the piano are left out.
+pub fn session_takes(
+    root: &Path,
+    session_id: &str,
+    first_day: String,
+    last_day: String,
+) -> io::Result<Vec<SessionTake>> {
+    let mut found = Vec::new();
+    for (day, day_path) in days(root)? {
+        if !(&first_day..=&last_day).contains(&&day) {
+            continue;
+        }
+        for (filename, path) in takes(&day, &day_path)? {
+            let take_id = filename.trim_end_matches(".mid");
+            let Some((_, exercise_id)) = RecordingId::parse(take_id).and_then(|id| id.exercise)
+            else {
+                continue;
+            };
+            let sidecar = path.with_extension("json");
+            if !plain_file(&sidecar) {
+                eprintln!("pianissimo-web: take {take_id} has no metadata to export");
+                continue;
+            }
+            // The delete gesture can remove a take while this runs.
+            let Some(json) = published(&sidecar)? else {
+                continue;
+            };
+            let metadata = match serde_json::from_slice::<TakeMetadata>(&json) {
+                Ok(metadata) if metadata.take_id == take_id => metadata,
+                result => {
+                    let reason =
+                        result.map_or_else(|e| e.to_string(), |m| format!("ID {}", m.take_id));
+                    eprintln!("pianissimo-web: take {take_id} has unusable metadata: {reason}");
+                    continue;
+                }
+            };
+            if metadata.session_id.as_deref() != Some(session_id) {
+                continue;
+            }
+            if let Some(midi) = published(&path)? {
+                found.push(SessionTake {
+                    exercise_id: exercise_id.into(),
+                    metadata,
+                    json,
+                    midi,
+                });
+            }
+        }
+    }
+    found.reverse();
+    found.sort_by_key(|take| {
+        take.metadata
+            .recording_started_at
+            .parse::<jiff::Timestamp>()
+            .ok()
+    });
+    Ok(found)
+}
+
+fn published(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
 }
 
 fn directory(
@@ -156,10 +229,6 @@ pub fn download_path(root: &Path, id: &str, metadata: bool) -> Option<PathBuf> {
         midi
     };
     plain_file(&path).then_some(path)
-}
-
-fn read_sidecar(path: &Path) -> io::Result<Sidecar> {
-    serde_json::from_reader(File::open(path)?.take(MAX_METADATA)).map_err(io::Error::other)
 }
 
 fn midi_duration(path: &Path) -> io::Result<u64> {

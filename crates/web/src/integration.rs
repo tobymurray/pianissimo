@@ -5,7 +5,8 @@ use std::{
 
 use futures_util::StreamExt;
 use pianissimo_domain::{
-    Event, EventFrame, LessonSelection, Metronome, Piano, Recorder, Recording, Snapshot, API,
+    Event, EventFrame, ExerciseCapture, LessonSelection, Metronome, Piano, PracticeAction,
+    PracticePhase, Recorder, Recording, SessionRecord, SessionStatus, Snapshot, API,
 };
 use serde_json::{json, Value};
 use tokio::net::TcpListener;
@@ -83,6 +84,23 @@ fn lesson() -> Value {
     })
 }
 
+fn select_recordable_exercise(app: &App) {
+    let lesson = serde_json::from_value(json!({
+        "schema_version": 1, "id": "warm-up", "title": "Fixture",
+        "exercises": [{"id": "g-major-scale", "title": "First", "recording": true}]
+    }))
+    .unwrap();
+    app.model()
+        .select(
+            LessonSelection {
+                lesson: Some(lesson),
+                exercise_index: 0,
+            },
+            true,
+        )
+        .unwrap();
+}
+
 #[tokio::test]
 async fn lesson_api_validates_persists_and_rejects_cross_origin_requests() {
     let setup = Fixture::start().await;
@@ -96,6 +114,16 @@ async fn lesson_api_validates_persists_and_rejects_cross_origin_requests() {
         .unwrap();
     assert_eq!(navigation.status(), 200);
     let path = setup.http("/lesson");
+    let initial: LessonSelection = setup
+        .client
+        .get(&path)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(initial, LessonSelection::default());
     let response = setup
         .client
         .put(&path)
@@ -232,7 +260,7 @@ async fn websocket_snapshots_then_deltas_then_fresh_snapshot_on_reconnect() {
         },
         recording: true,
         recordings_revision: 1,
-        exercise_capture: None,
+        ..Recorder::default()
     };
     setup.app.model().observe_recorder(recorder.clone());
     let piano = frame(&mut socket).await;
@@ -304,19 +332,355 @@ async fn websocket_snapshots_then_deltas_then_fresh_snapshot_on_reconnect() {
     );
 }
 
+const MIDI: &[u8] =
+    b"MThd\x00\x00\x00\x06\x00\x00\x00\x01\x00\x60MTrk\x00\x00\x00\x04\x00\xff\x2f\x00";
+
+/// A complete metadata file, with the fields of `practice` when the take has any.
+fn take_metadata(id: &str, practice: Value) -> Value {
+    let metronome = |running| {
+        json!({"bpm": 80, "tempo_unit": "quarter", "beat": "4/4", "volume": 5,
+            "running": running, "accented": true})
+    };
+    let mut metadata = json!({
+        "schema_version": 3, "take_id": id,
+        "recording_started_at": "2026-12-30T16:25:30.000000Z",
+        "recording_stopped_at": "2026-12-30T16:25:33.250000Z", "elapsed_us": 3_250_000,
+        "student_comments": null, "completed_repetitions": null,
+        "timing": {"midi_events": "measured", "metronome_changes": "estimated",
+            "metronome_beats": "unavailable"},
+        "midi_zero_offset_us": 1200, "midi_tick_us": 50, "pedals_at_start": {},
+        "released_by_recorder": {"notes": [], "pedals": []},
+        "metronome_at_start": {"observed_at_us": -90_000, "state": metronome(true)},
+        "metronome_changes": [
+            {"not_before_us": -100_000, "observed_at_us": 410_000, "state": metronome(false)}
+        ],
+        "metronome_beats_us": null
+    });
+    for field in [
+        "session_id",
+        "take_number",
+        "lesson_id",
+        "lesson_title",
+        "exercise",
+        "progress_at_start",
+        "progress_at_stop",
+    ] {
+        metadata[field] = practice[field].clone();
+    }
+    metadata
+}
+
+#[tokio::test]
+async fn export_holds_the_lesson_the_session_and_only_its_own_takes() {
+    let setup = Fixture::start().await;
+    let post = |path: &str, body: Value| {
+        let request = setup.client.post(setup.http(path)).json(&body);
+        async move { request.send().await.unwrap() }
+    };
+    let mut prescribed = lesson();
+    prescribed["exercises"][0]["assessment"] = json!({
+        "bars": 1, "onset_tolerance_ms": 60,
+        "events": [{"bar": 1, "beat": 2.5, "pitches": [48, 52, 55], "pitch_match": "exact",
+            "alternative_voicings": [[52, 55, 60]]}]
+    });
+    setup
+        .client
+        .put(setup.http("/lesson"))
+        .json(&prescribed)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let early = json!({"action": "comment", "exercise_id": "e1-first", "comment": "Too early"});
+    assert_eq!(post("/practice", early).await.status(), 422);
+    let started = post("/practice", json!({"action": "start"})).await;
+    let state: Value = started.json().await.unwrap();
+    let session = state["session_id"].as_str().unwrap().to_string();
+    for body in [
+        json!({"action": "complete"}),
+        json!({"action": "comment", "exercise_id": "e1-first", "comment": " Left hand lagged. "}),
+    ] {
+        post("/practice", body).await.error_for_status().unwrap();
+    }
+
+    let day = setup
+        .app
+        .recordings
+        .join(&session[..4])
+        .join(&session[..10]);
+    std::fs::create_dir_all(&day).unwrap();
+    let mut exercise = setup
+        .app
+        .model()
+        .selection
+        .lesson
+        .clone()
+        .unwrap()
+        .exercises[0]
+        .clone();
+    exercise.repetitions = 7;
+    let write_take = |time: &str, session_id: &str, number: u32| {
+        let id = format!("{}_{time}__new-lesson-script__e1-first", &session[..10]);
+        let progress = json!({"target_repetitions": 2, "completed_repetitions": 0,
+            "session_elapsed_us": 10, "active_practice_us": 10});
+        let mut metadata = take_metadata(
+            &id,
+            json!({"session_id": session_id, "take_number": number,
+                "lesson_id": "new-lesson-script", "lesson_title": "New lesson",
+                "exercise": exercise, "progress_at_start": progress, "progress_at_stop": progress}),
+        );
+        let started = format!("2026-12-30T{}.000000Z", time.replace('-', ":"));
+        metadata["recording_started_at"] = json!(started);
+        std::fs::write(day.join(format!("{id}.mid")), MIDI).unwrap();
+        let text = metadata.to_string();
+        std::fs::write(day.join(format!("{id}.json")), &text).unwrap();
+        (id, text)
+    };
+    let (second, _) = write_take("16-30-00", &session, 3);
+    let (first, first_metadata) = write_take("16-25-30", &session, 1);
+    write_take("16-20-00", "2026-12-30_09-00-00", 1);
+    // Metadata that names another recording can't be trusted to describe this one.
+    let (copied, _) = write_take("16-40-00", &session, 4);
+    std::fs::write(day.join(format!("{copied}.json")), &first_metadata).unwrap();
+
+    let path = setup.http(&format!("/sessions/{session}/export"));
+    setup.app.model().observe_recorder(Recorder {
+        recording: true,
+        ..Recorder::default()
+    });
+    let busy = setup.client.get(&path).send().await.unwrap();
+    assert_eq!(busy.status(), 409);
+    setup.app.model().observe_recorder(Recorder::default());
+
+    let response = setup.client.get(&path).send().await.unwrap();
+    assert_eq!(response.headers()["Content-Type"], "application/zip");
+    let started = state_started(&setup).await;
+    assert_eq!(
+        response.headers()["Content-Disposition"],
+        format!("attachment; filename=\"pianissimo-session-{started}-{session}.zip\"").as_str()
+    );
+    let bytes = response.bytes().await.unwrap();
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    let mut names: Vec<_> = archive
+        .file_names()
+        .map(|name| name.unwrap().into_owned())
+        .collect();
+    names.sort_unstable();
+    let mut expected = vec![
+        "README.md".into(),
+        "lesson.json".into(),
+        "session.json".into(),
+    ];
+    for id in [&first, &second] {
+        expected.extend([
+            format!("takes/e1-first/{id}.json"),
+            format!("takes/e1-first/{id}.mid"),
+        ]);
+    }
+    expected.sort_unstable();
+    assert_eq!(names, expected);
+    let mut read = |name: &str| {
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut archive.by_name(name).unwrap(), &mut bytes).unwrap();
+        bytes
+    };
+    assert_eq!(read(&format!("takes/e1-first/{first}.mid")), MIDI);
+    assert_eq!(
+        read(&format!("takes/e1-first/{first}.json")),
+        first_metadata.as_bytes()
+    );
+    let exported: Value = serde_json::from_slice(&read("lesson.json")).unwrap();
+    assert_eq!(
+        exported["exercises"][0]["assessment"],
+        prescribed["exercises"][0]["assessment"]
+    );
+    let manifest: Value = serde_json::from_slice(&read("session.json")).unwrap();
+    assert_eq!(manifest["schema_version"], 2);
+    assert_eq!(manifest["session_id"], session.as_str());
+    assert_eq!(manifest["lesson_id"], exported["id"]);
+    assert_eq!(manifest["status"], "in_progress");
+    assert_eq!(manifest["ended_at"], Value::Null);
+    assert!(manifest["active_practice_us"].as_u64() <= manifest["elapsed_us"].as_u64());
+    let [practiced, untouched] = &manifest["exercises"].as_array().unwrap()[..] else {
+        panic!("every exercise of the lesson is reported")
+    };
+    assert_eq!(practiced["exercise_id"], "e1-first");
+    assert_eq!(practiced["completed_repetitions"], 1);
+    assert_eq!(practiced["completion_status"], "partial");
+    assert_eq!(practiced["student_comments"], "Left hand lagged.");
+    assert_eq!(practiced["take_ids"], json!([first, second]));
+    assert_eq!(untouched["completion_status"], "not_started");
+    assert_eq!(untouched["active_practice_us"], 0);
+    assert_eq!(untouched["student_comments"], Value::Null);
+    assert_eq!(untouched["take_ids"], json!([]));
+    let takes = manifest["takes"].as_array().unwrap();
+    assert_eq!(takes.len(), 2);
+    assert_eq!(takes[1]["take_number"], 3);
+    for take in takes {
+        // The index, the paths, and the files they lead to all describe one take.
+        assert_eq!(take["exercise_id"], "e1-first");
+        read(take["midi_path"].as_str().unwrap());
+        let metadata = read(take["metadata_path"].as_str().unwrap());
+        let metadata: Value = serde_json::from_slice(&metadata).unwrap();
+        for field in [
+            "take_id",
+            "take_number",
+            "recording_started_at",
+            "elapsed_us",
+        ] {
+            assert_eq!(metadata[field], take[field], "{field}");
+        }
+        for field in ["session_id", "lesson_id"] {
+            assert_eq!(metadata[field], manifest[field], "{field}");
+        }
+    }
+
+    for id in ["2026-12-30_09-00-00", "..%2F..%2Flesson", "nonsense"] {
+        let missing = setup.http(&format!("/sessions/{id}/export"));
+        assert_eq!(
+            setup.client.get(missing).send().await.unwrap().status(),
+            404
+        );
+    }
+}
+
+/// The start of the only session, as it appears in the name of its export.
+async fn state_started(setup: &Fixture) -> String {
+    let request = setup.client.get(setup.http("/sessions"));
+    let sessions: Vec<SessionRecord> = request.send().await.unwrap().json().await.unwrap();
+    let compact = sessions[0].started_at.replace(['-', ':'], "");
+    format!("{}Z", compact.split_once('.').unwrap().0)
+}
+
+#[tokio::test]
+async fn sessions_survive_a_new_lesson_and_a_restart() {
+    let setup = Fixture::start().await;
+    select_recordable_exercise(&setup.app);
+    let sessions = || {
+        let request = setup.client.get(setup.http("/sessions"));
+        async move {
+            let response = request.send().await.unwrap();
+            response.json::<Vec<SessionRecord>>().await.unwrap()
+        }
+    };
+    let start = || async {
+        let request = setup.client.post(setup.http("/practice"));
+        let response = request.json(&json!({"action": "start"})).send().await;
+        response.unwrap().error_for_status().unwrap();
+        setup.app.save_sessions().await.unwrap();
+    };
+    assert!(sessions().await.is_empty());
+    start().await;
+    let live = sessions().await;
+    assert_eq!(live[0].status, SessionStatus::InProgress);
+    // Another lesson ends the session, whose own lesson stays with it.
+    setup
+        .client
+        .put(setup.http("/lesson"))
+        .json(&lesson())
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    // Without a new session, nothing else would have it saved.
+    assert!(setup.app.model().session_unsaved());
+    setup.app.save_sessions().await.unwrap();
+    let ended = sessions().await;
+    assert_eq!(ended[0].session_id, live[0].session_id);
+    assert_eq!(ended[0].status, SessionStatus::Finished);
+    assert_eq!(ended[0].lesson_id, "warm-up");
+
+    // Started within the same second or not, the next session gets its own ID.
+    start().await;
+    setup.app.model().interrupt_session();
+    setup.app.save_sessions().await.unwrap();
+    let after = sessions().await;
+    assert_eq!(after.len(), 2);
+    assert_ne!(after[0].session_id, after[1].session_id);
+    assert_eq!(after[0].status, SessionStatus::Interrupted);
+    assert_eq!(after[0].lesson_id, "new-lesson-script");
+}
+
+#[tokio::test]
+async fn a_forgotten_session_ends_at_its_last_activity() {
+    let setup = Fixture::start().await;
+    select_recordable_exercise(&setup.app);
+    let mut model = setup.app.model();
+    model.practice(PracticeAction::Start).unwrap();
+    let hours = |hours: u64| std::time::Instant::now() + Duration::from_secs(hours * 3600);
+    model.end_idle_session(hours(1));
+    assert!(model.snapshot().practice.session_running);
+    model.recorder.recording = true;
+    model.end_idle_session(hours(3));
+    assert!(model.snapshot().practice.session_running);
+    model.recorder.recording = false;
+    model.end_idle_session(hours(3));
+    let practice = model.snapshot().practice;
+    assert!(practice.session_finished);
+    assert!(practice.session_us < 60_000_000 && practice.active_us < 60_000_000);
+}
+
+#[tokio::test]
+async fn takes_move_the_session_and_a_failed_start_leaves_none_behind() {
+    let setup = Fixture::start().await;
+    select_recordable_exercise(&setup.app);
+    let exercise = setup.app.model().selection.exercise_recording().unwrap();
+    let failed = setup
+        .client
+        .post(setup.http("/recordings/capture"))
+        .json(&json!({"action": "start", "exercise": exercise}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(failed.status(), 503);
+    let context = |setup: &Fixture| setup.app.model().stale_context().unwrap();
+    assert!(context(&setup).context.is_none());
+    setup.app.save_sessions().await.unwrap();
+    assert!(!setup.app.recordings.join("sessions").exists());
+
+    // A take started at the piano resumes the clock of a paused session.
+    let practice = |action| setup.app.model().practice(action).unwrap();
+    practice(PracticeAction::Start);
+    let paused = practice(PracticeAction::Pause);
+    let session_id = paused.session_id.unwrap();
+    let observe = |capture| {
+        let mut model = setup.app.model();
+        let context_token = model.stale_context().map(|update| update.token);
+        model.observe_recorder(Recorder {
+            exercise_capture: Some(capture),
+            context_token,
+            ..Recorder::default()
+        });
+        model.stale_context()
+    };
+    let recording = observe(ExerciseCapture::Recording {
+        exercise: exercise.clone(),
+    });
+    let active = recording.unwrap().context.unwrap();
+    assert_eq!(active.practice.phase, PracticePhase::Active);
+    assert_eq!(active.link(), exercise);
+    let saved = |session_id: &str, take_number| ExerciseCapture::Saved {
+        exercise: exercise.clone(),
+        id: "2026-12-30_10-20-00__warm-up__g-major-scale".into(),
+        session_id: session_id.into(),
+        take_number,
+    };
+    let next = observe(saved(&session_id, 4)).unwrap().context.unwrap();
+    assert_eq!(next.last_take_number, 4);
+    assert!(observe(saved("2026-12-30_09-00-00", 9)).is_none());
+}
+
 #[tokio::test]
 async fn recordings_list_and_download_ignore_trash_symlinks_and_incomplete_files() {
     let setup = Fixture::start().await;
     let day = setup.app.recordings.join("2026/2026-12-30");
     std::fs::create_dir_all(&day).unwrap();
     let id = "2026-12-30_11-25-30";
-    let midi = b"MThd\x00\x00\x00\x06\x00\x00\x00\x01\x00\x60MTrk\x00\x00\x00\x04\x00\xff\x2f\x00";
+    let midi = MIDI;
     std::fs::write(day.join(format!("{id}.mid")), midi).unwrap();
-    let sidecar = json!({
-        "version": 1, "recording_started_at": "2026-12-30T16:25:30Z", "elapsed_us": 3_250_000,
-        "metronome_at_start": {"bpm": 80, "tempo_unit":"quarter", "beat":"4/4", "volume":5,"running":true,"accented":true},
-        "metronome_changes": [{}],
-    });
+    let sidecar = take_metadata(id, Value::Null);
     std::fs::write(day.join(format!("{id}.json")), sidecar.to_string()).unwrap();
     let old_id = "2026-12-30_11-25-29";
     std::fs::write(day.join(format!("{old_id}.mid")), midi).unwrap();
@@ -343,6 +707,7 @@ async fn recordings_list_and_download_ignore_trash_symlinks_and_incomplete_files
     assert_eq!(list[0].id, id);
     assert_eq!(list[0].duration_ms, Some(3250));
     assert_eq!(list[0].metronome_at_start.as_ref().unwrap().bpm, 80);
+    assert_eq!(list[0].metronome_changes, Some(1));
     assert_eq!(list[1].duration_ms, Some(0));
     assert!(!list[1].has_metadata);
     let download = setup
@@ -404,6 +769,7 @@ async fn metronome_command_waits_for_an_in_progress_observation() {
 #[tokio::test]
 async fn capture_rejects_stale_or_unmarked_exercises_and_unsafe_ids() {
     let setup = Fixture::start().await;
+    select_recordable_exercise(&setup.app);
     let exercise = setup.app.model().selection.exercise_recording().unwrap();
     let path = setup.http("/recordings/capture");
     let invalid = setup

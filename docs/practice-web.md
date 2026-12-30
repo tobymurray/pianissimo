@@ -63,11 +63,28 @@ agent access.
 The saved lesson and exercise selection are shared across connected clients
 and survive a web-service restart. A first launch opens the example warm-up.
 Clearing the lesson persists an empty selection. The session and active-practice clocks sit beside the lesson name. Starting
-practice starts both clocks. Pause stops only the
+practice or a recording starts both clocks. Pause stops only the
 active clock. Completing a repetition stops active time until the next
 repetition starts. Navigation preserves the current session and repetition
-counts and pauses active time. Finishing all exercises or choosing **End
-session** stops both clocks. Timers and repetition progress are held in memory.
+counts and pauses active time. A repetition target set after a session has ended
+applies to the next one. Finishing all exercises or choosing **End
+session** stops both clocks. A session also ends when the lesson is replaced or
+cleared, when the web service stops, or after two hours without a recording or
+practice action. In the last case it ends at the time of the last activity.
+A new session starts with fresh progress.
+
+On the last exercise, **Next exercise** becomes **Finish**. It opens a closing
+screen that lists each exercise as played, with its active time, or not played.
+From there you can go back to any exercise or choose **Finish session**. Nothing
+has to be played before finishing. The same screen appears whenever a session
+ends, and then offers **Export session** and **Start new session**.
+
+Choose **Load lesson** on the closing screen, or on the Practice page when no lesson is loaded, and
+pick a JSON file from the device. The page checks it, says what is wrong if it can't be used,
+and shows its exercises before **Use this lesson** replaces the current one. That ends an open
+session and keeps its recordings. The button waits while a take is recording. A lesson without
+[assessment targets](session-export.md#assessment-targets) works, but its takes can't be compared with it.
+
 Pianissimo sets the FP-10 to the exercise's target BPM when you load a
 lesson, change exercises, or reconnect the piano. It waits if a take is
 still recording and keeps the metronome's current running state. You can
@@ -88,21 +105,66 @@ exercise where it began. The most recent take remains available for review
 across browser reloads and web-service restarts. A recorder restart leaves the
 files saved and clears the review prompt.
 
-Linked recordings use `YYYY-MM-DD_HH-MM-SS__lesson-id__exercise-id.mid`, with
-a numeric collision suffix after the time when needed. The JSON sidecar
-includes an `exercise` object with both IDs and display titles. Unguided
-recordings still use the timestamp-only name.
+**Record** starts a session if none is running and resumes the active clock, so
+one tap is enough. During a session, the A0 gesture on the piano does the same
+for a selected exercise with `"recording": true`. A gesture recording outside a
+session, or on any other exercise, is saved without an exercise.
 
-Recordings shows the latest 30 published MIDI takes. Metadata and elapsed
-wall time come from the existing sidecars. Older takes without a sidecar use
-the MIDI track duration and local timestamp from the filename. Piano
-playback of takes is deferred. The recorder continues to own MIDI recording
-and deletion.
+Takes are numbered per exercise within a session. A discarded take keeps its
+number. Comments are optional and save when you leave the field: one per
+exercise under the practice controls, and one per take in the review and on the
+Recordings page.
+
+Linked recordings use `YYYY-MM-DD_HH-MM-SS__lesson-id__exercise-id.mid`, with
+a numeric collision suffix after the time when needed. Unguided recordings use
+the timestamp-only name. The name without its extension is the take ID. The
+JSON sidecar holds the complete exercise and the session progress.
+
+Recordings shows the latest 10 sessions and the latest 30 published MIDI takes.
+Takes without a readable sidecar, including those from before schema version 3,
+use the MIDI track duration, and take the local timestamp and any lesson and
+exercise IDs from the filename. They can't be exported with a session. Session
+records from before schema version 2 aren't listed. Piano playback of takes is deferred. The recorder
+continues to own MIDI recording and deletion.
+
+## Session export
+
+**Export session** downloads one ZIP named
+`pianissimo-session-<UTC start>-<session ID>.zip` with the lesson, the session
+results, and every kept take with its metadata. It is on the Practice page once a session
+exists, and beside each session on the Recordings page. It is unavailable while
+that session is recording. The archive explains itself to its reader: its
+`README.md` is the [export format](session-export.md), which documents every
+field, the timing model, and the limits of what the FP-10 reports.
+
+Session records are JSON files in `sessions/` under the recordings directory.
+They include the lesson as it was at the time, so later lesson edits don't
+change an export.
+
+## Session analysis
+
+`pianissimo-analyse` runs on the workstation and measures the takes in an export:
+tempo, evenness, missed and wrong notes, hesitations by bar and beat, pedalling,
+and what an improvisation used. It prints JSON for an LLM or a script.
+
+```sh
+curl -fsS "$base/sessions"    # lists session IDs
+curl -fsS -o session.zip "$base/sessions/2026-12-30_15-15-00/export"
+cargo run --release --target x86_64-unknown-linux-gnu -p pianissimo-analysis -- session.zip
+```
+
+`$base` is the address under [Agent workflow](#agent-workflow). The
+[analysis report](session-analysis.md) explains the fields, the method, and its
+limits, and how to compare several sessions. The
+[evaluation rubric](evaluation-rubric.md) turns a report into findings, and the
+[player profile](player-profile.md) keeps track of what to work on, from an occasional
+check-in with the lesson `benchmark-1`.
 
 ## Lesson format v1
 
-The example lesson contains a scale, a short score, and a chord exercise.
-[Example lesson](../lessons/example.json)
+Each host starts with no lesson and keeps its current selection in its local
+state file. Load a JSON lesson on the host where you want to use it. The local
+`lessons/` directory is ignored by Git.
 
 Lessons have a numeric `schema_version` of `1`, a nonempty `title`, optional
 `instructions`, and 1–64 `exercises`. Each exercise has a nonempty `title`
@@ -111,8 +173,8 @@ and accepts optional `instructions`, `tempo` (10–500 BPM), `meter` (such as
 `"recording": true`. A lesson and its exercises can each supply an optional
 `id` of up to 32 lowercase letters, digits, and interior hyphens. Set
 explicit IDs to keep recording links stable across title changes or exercise
-reordering. Without an ID, Pianissimo derives one from the title and includes
-the exercise position in the exercise ID. A meter can
+reordering. Without an ID, Pianissimo derives one from the title, includes
+the exercise position in the exercise ID, and stores it with the lesson. A meter can
 be displayed even if the FP-10 cannot select it.
 
 | `content.type` | Fields |
@@ -121,6 +183,17 @@ be displayed even if the FP-10 cannot select it.
 | `chords` | `symbols`, an array of 1–64 chord labels |
 | `scale` | `key`, `mode`, `octaves` (1–4), `hands` (`left`, `right`, `both`) |
 | `music_xml` | `xml`, a self-contained MusicXML `score-partwise` document, and optional `description` |
+
+Use `music_xml` for a rhythm the student should read and play. Show durations,
+rests, and ties in standard staff notation, including for single-note exercises.
+
+An exercise can also carry optional `assessment` targets for an external
+analyser: expected notes and chords with bar and beat positions, durations,
+acceptable pitch classes, voicing constraints, timing tolerances, and acceptable
+variations. An `improvisation` object marks notes the student chooses freely,
+alone or over a prescribed part. Pianissimo validates and exports the targets. It
+doesn't show them to the student or grade the take. The
+[export format](session-export.md#assessment-targets) lists the fields.
 
 Count limits and text byte limits are enforced by the shared Rust validator.
 Titles are limited to 160 bytes, instructions and notation descriptions to
@@ -136,7 +209,7 @@ Send a lesson over SSH from the development host. The running iPad receives a
 lesson update immediately.
 
 ```sh
-ssh piano-pi '~/.local/bin/pianissimo lesson load -' < lessons/example.json
+ssh piano-pi '~/.local/bin/pianissimo lesson load -' < lessons/current.json
 ssh piano-pi '~/.local/bin/pianissimo lesson status'
 ssh piano-pi '~/.local/bin/pianissimo lesson next'
 ssh piano-pi '~/.local/bin/pianissimo practice status'
@@ -149,7 +222,7 @@ An agent on the trusted LAN can use the same versioned HTTP contract.
 ```sh
 base=http://192.168.1.189:8765/api/v1
 curl -fsS -X PUT -H 'Content-Type: application/json' \
-  --data-binary @lessons/example.json "$base/lesson"
+  --data-binary @lessons/current.json "$base/lesson"
 curl -fsS "$base/state"
 curl -fsS -H 'Content-Type: application/json' \
   -d '{"direction":"next"}' "$base/lesson/navigation"
@@ -162,12 +235,14 @@ curl -fsS -H 'Content-Type: application/json' \
 | `PUT /lesson` | Validated lesson JSON, selects its first exercise and starts fresh progress |
 | `DELETE /lesson` | Clear the lesson and current practice progress |
 | `POST /lesson/navigation` | `{"direction":"next"}` or `{"direction":"previous"}` |
-| `GET /practice` | Authoritative phase, session/active milliseconds, and repetitions |
-| `POST /practice` | `{"action":"start"}`, `pause`, `resume`, `complete` (one repetition), `finish_session`, or `{"action":"repetitions","count":5}` |
+| `GET /practice` | Authoritative phase, `session_us` and `active_us` clocks in microseconds, and repetitions |
+| `POST /practice` | `{"action":"start"}`, `pause`, `resume`, `complete` (one repetition), `finish_session`, `{"action":"repetitions","count":5}`, or `{"action":"comment","exercise_id":"…","comment":"…"}` |
 | `POST /metronome` | Tagged JSON commands `running` with `running`, `tempo` with `bpm`, `adjust_tempo` with `delta`, `meter` with `meter`, `volume` with `volume`, or `target` with `bpm` and `meter`. Success is HTTP 204 after instrument readback. |
 | `GET /recordings` | Recent recording metadata and stable IDs |
-| `POST /recordings/capture` | `start` or `stop` with an `exercise` object of `lesson_id`, `exercise_id`, `lesson_title`, and `exercise_title`. `keep` or `discard` takes the saved review `id`. Start must match the selected opt-in exercise. |
+| `POST /recordings/capture` | `start` or `stop` with an `exercise` object of `lesson_id`, `exercise_id`, `lesson_title`, and `exercise_title`. `keep` or `discard` takes the saved review `id`. `comment` takes a take `id` and `comment`, and an empty comment clears it. Start must match the selected opt-in exercise. |
 | `GET /recordings/{id}/midi`, `GET /recordings/{id}/metadata` | File downloads by listed ID |
+| `GET /sessions` | Recent session records, newest first |
+| `GET /sessions/{id}/export` | Session ZIP. HTTP 409 while that session is recording |
 | `GET /events` | WebSocket upgrade for state synchronization |
 
 Validation and operation errors use JSON `{message}`. HTTP 413 signals a
@@ -196,9 +271,23 @@ cargo test --target x86_64-unknown-linux-gnu
 ./build.sh
 ```
 
+`tests/workflow.mjs` runs the complete practice workflow on the workstation:
+the real recorder and web service, a browser, and `examples/simulated-fp10.rs`
+in place of the piano. It records from the page and from the piano, restarts both
+services, exports and analyses the session, and compares every recorded message and metronome
+change with the time at which the simulated piano produced it. It needs `/dev/snd/seq` and Playwright, and uses
+temporary directories only. Set `PLAYWRIGHT_MODULE` to Playwright's `index.mjs`
+if Node can't resolve the package.
+
+```sh
+cargo build --target x86_64-unknown-linux-gnu --all-targets
+(cd crates/frontend && trunk build --release --locked)
+node tests/workflow.mjs
+```
+
 `tests/browser.mjs` uses Playwright from the development host. Run it with
-`PIANISSIMO_TEST_URL` pointing at an isolated service and
-`PIANISSIMO_BROWSER=chromium` or `webkit`. It temporarily replaces the lesson,
+`PIANISSIMO_TEST_URL` pointing at an isolated service. Both browser tests use
+Firefox unless `PIANISSIMO_BROWSER` selects another engine. It temporarily replaces the lesson,
 exercises practice controls, renders MusicXML, checks browser reconnection
 and representative viewports, and blocks requests to other origins.
 `PIANISSIMO_TEST_CLI` can point at a local CLI using the matching Unix socket.

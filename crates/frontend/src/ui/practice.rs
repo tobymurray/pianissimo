@@ -2,13 +2,21 @@ use std::time::Duration;
 
 use leptos::{html, prelude::*, task::spawn_local};
 use pianissimo_domain::{
-    Content, Hands, MetronomeCommand, PracticeAction, PracticePhase, MAX_REPETITIONS, METERS,
+    Content, Hands, MetronomeCommand, PracticeAction, PracticePhase, API, MAX_REPETITIONS, METERS,
 };
 use wasm_bindgen::prelude::*;
 
+use crate::{
+    accidentals::{chord_symbol, lesson_text},
+    rhythm,
+};
+
 use super::{
     capture::{CaptureUi, RecordButton, TakeReview},
-    metronome, now, operation,
+    comment::CommentField,
+    ending::{self, Ending},
+    loading::{ChosenLesson, LessonFile, LessonInput, LoadButton},
+    metronome, micros_since, now, operation,
     theme::Theme,
     time_text, Live,
 };
@@ -33,10 +41,10 @@ fn Notation(xml: String, description: String) -> impl IntoView {
             refresh_score_theme(container.into());
         }
     });
-    let xml = StoredValue::new(xml);
     score.on_load(move |element| {
+        // The task can start after the exercise is gone, so it owns what it needs.
         spawn_local(async move {
-            let result = render_score(element.into(), xml.get_value()).await;
+            let result = render_score(element.into(), xml).await;
             let _ = status.try_set(if result.is_ok() {
                 ""
             } else {
@@ -55,11 +63,11 @@ fn Notation(xml: String, description: String) -> impl IntoView {
 
 fn exercise_content(content: Content) -> AnyView {
     match content {
-        Content::MusicXml { xml, description } => view! { <Notation xml description /> }.into_any(),
-        Content::Text { text } => view! { <p class="exercise-text">{text}</p> }.into_any(),
+        Content::MusicXml { xml, description } => view! { <Notation xml description=lesson_text(&description).into_owned() /> }.into_any(),
+        Content::Text { text } => view! { <p class="exercise-text">{lesson_text(&text).into_owned()}</p> }.into_any(),
         Content::Chords { symbols } => view! {
             <ul class="chords" aria-label="Chord progression">
-                {symbols.into_iter().map(|symbol| view! { <li>{symbol}</li> }).collect_view()}
+                {symbols.into_iter().map(|symbol| view! { <li>{chord_symbol(&symbol)}</li> }).collect_view()}
             </ul>
         }
         .into_any(),
@@ -74,6 +82,7 @@ fn exercise_content(content: Content) -> AnyView {
                 Hands::Right => "Right hand",
                 Hands::Both => "Both hands",
             };
+            let key = lesson_text(&key);
             view! { <p class="exercise-text">{format!("{key} {mode} · {octaves} {} · {hand_text}",
             if octaves == 1 { "octave" } else { "octaves" })}</p> }
             .into_any()
@@ -86,6 +95,8 @@ pub fn Practice(live: Live, metronome_pending: RwSignal<bool>) -> impl IntoView 
     let capture = CaptureUi::new(live);
     let pending = RwSignal::new(false);
     let error = RwSignal::new(None::<String>);
+    let at_end = ending::at_end(live);
+    let file = LessonFile::new(live, pending, error);
     let practice_disabled = move || pending.get() || !live.connected.get();
     let next = move |direction| {
         operation(
@@ -98,16 +109,26 @@ pub fn Practice(live: Live, metronome_pending: RwSignal<bool>) -> impl IntoView 
     view! {
         <div class="practice-workspace">
             <metronome::Metronome live pending=metronome_pending compact=true />
+            <LessonInput file />
             {move || {
+                if let Some(lesson) = file.chosen() {
+                    return view! { <ChosenLesson file lesson at_end /> }.into_any();
+                }
                 let selection = live.selection.get();
                 let Some(lesson) = selection.lesson else {
                     return view! {
                         <section class="exercise">
                             <h1>{move || if live.connected.get() { "No lesson loaded" } else { "Connecting…" }}</h1>
-                            <RecordButton capture />
+                            <div class="practice-actions">
+                                <LoadButton file class="primary" />
+                                <RecordButton capture />
+                            </div>
                         </section>
                     }.into_any();
                 };
+                if at_end.get() {
+                    return view! { <Ending live lesson shown=at_end capture file pending error /> }.into_any();
+                }
                 let index = selection.exercise_index;
                 let count = lesson.exercises.len();
                 let Some(exercise) = lesson.exercises.into_iter().nth(index) else {
@@ -117,6 +138,17 @@ pub fn Practice(live: Live, metronome_pending: RwSignal<bool>) -> impl IntoView 
                 let meter = exercise.meter.clone();
                 let unsupported_meter = meter.as_deref().is_some_and(|meter| !METERS.contains(&meter));
                 let has_target = !unsupported_meter && (tempo.is_some() || meter.is_some());
+                let mut instructions = lesson_text(&exercise.instructions).into_owned();
+                let mut content = exercise.content;
+                if let Some(Content::Text { text }) = &content {
+                    if let Some(xml) = rhythm::legacy_score(text, meter.as_deref()) {
+                        instructions = instructions.replace("Follow the attack grid", "Read the rhythm on the staff");
+                        content = Some(Content::MusicXml {
+                            xml,
+                            description: "Repeated-note rhythm in 4/4. Use any one key. The score shows B.".into(),
+                        });
+                    }
+                }
                 let apply_target = move |_| {
                     let command = match (tempo, meter.clone()) {
                         (Some(bpm), Some(meter)) => MetronomeCommand::Target { bpm, meter },
@@ -130,11 +162,11 @@ pub fn Practice(live: Live, metronome_pending: RwSignal<bool>) -> impl IntoView 
                     <section class="exercise">
                         <header>
                             <div class="lesson-line">
-                                <span class="lesson-name">{lesson.title}</span>
+                                <span class="lesson-name">{lesson_text(&lesson.title).into_owned()}</span>
                                 <PracticeClocks live />
                             </div>
                             <div class="exercise-heading">
-                                <h1>{exercise.title}</h1>
+                                <h1>{lesson_text(&exercise.title).into_owned()}</h1>
                                 <div class="exercise-navigation" role="group" aria-label="Exercise navigation">
                                     <button aria-label="Previous exercise"
                                         disabled=move || practice_disabled() || index == 0
@@ -142,9 +174,16 @@ pub fn Practice(live: Live, metronome_pending: RwSignal<bool>) -> impl IntoView 
                                     <span class="exercise-position" aria-label=format!("Exercise {} of {count}", index + 1)>
                                         {format!("{} / {count}", index + 1)}
                                     </span>
-                                    <button aria-label="Next exercise"
-                                        disabled={move || practice_disabled() || index + 1 >= count}
-                                        on:click=move |_| next("next")>"→"</button>
+                                    {if index + 1 < count {
+                                        view! {
+                                            <button aria-label="Next exercise" disabled=practice_disabled
+                                                on:click=move |_| next("next")>"→"</button>
+                                        }.into_any()
+                                    } else {
+                                        view! {
+                                            <button on:click=move |_| ending::open(live, at_end, pending, error)>"Finish"</button>
+                                        }.into_any()
+                                    }}
                                 </div>
                             </div>
                             {if tempo.is_some() || exercise.meter.is_some() {
@@ -168,10 +207,16 @@ pub fn Practice(live: Live, metronome_pending: RwSignal<bool>) -> impl IntoView 
                                 ().into_any()
                             }}
                         </header>
-                        {(!lesson.instructions.is_empty()).then(|| view! { <p class="lesson-instructions">{lesson.instructions}</p> })}
-                        {(!exercise.instructions.is_empty()).then(|| view! { <p class="instructions">{exercise.instructions}</p> })}
-                        {exercise.content.map(exercise_content)}
+                        {(!instructions.is_empty()).then(|| view! { <p class="instructions">{instructions}</p> })}
+                        {content.map(exercise_content)}
                         <SessionControls live pending error capture />
+                        <SessionNotes live exercise_id=exercise.id.unwrap_or_default() />
+                        {(index == 0 && !lesson.instructions.trim().is_empty()).then(|| view! {
+                            <details class="lesson-notes">
+                                <summary>"Lesson notes"</summary>
+                                <p class="lesson-instructions">{lesson_text(&lesson.instructions).into_owned()}</p>
+                            </details>
+                        })}
                     </section>
                 }.into_any()
             }}
@@ -182,7 +227,7 @@ pub fn Practice(live: Live, metronome_pending: RwSignal<bool>) -> impl IntoView 
 }
 
 #[component]
-fn PracticeClocks(live: Live) -> impl IntoView {
+pub fn PracticeClocks(live: Live) -> impl IntoView {
     let tick = RwSignal::new(now());
     if let Ok(timer) = set_interval_with_handle(move || tick.set(now()), Duration::from_millis(200))
     {
@@ -192,19 +237,12 @@ fn PracticeClocks(live: Live) -> impl IntoView {
         let display_now = tick.get().max(now());
         live.practice.with(|(practice, at)| {
             let elapsed = if live.connected.get() {
-                (display_now - at).max(0.0) as u64
+                micros_since(*at, display_now)
             } else {
                 0
             };
-            (
-                practice.session_ms + if practice.session_running { elapsed } else { 0 },
-                practice.active_ms
-                    + if practice.phase == PracticePhase::Active {
-                        elapsed
-                    } else {
-                        0
-                    },
-            )
+            let practice = practice.clone().after(elapsed);
+            (practice.session_us / 1000, practice.active_us / 1000)
         })
     };
     view! {
@@ -217,6 +255,39 @@ fn PracticeClocks(live: Live) -> impl IntoView {
             </div>
         </dl>
     }
+}
+
+/// Comment and export for the current session, both optional.
+#[component]
+fn SessionNotes(live: Live, exercise_id: String) -> impl IntoView {
+    let session = Memo::new(move |_| {
+        live.practice
+            .with(|(practice, _)| practice.session_id.clone())
+    });
+    let saved = Memo::new(move |_| live.practice.with(|(practice, _)| practice.comment.clone()));
+    let recording = move || live.recorder.with(|recorder| recorder.recording);
+    view! {
+        {move || session.get().map(|session| {
+            let exercise_id = exercise_id.clone();
+            view! {
+                <div class="session-notes">
+                    <CommentField label="Comment on this exercise (optional)" saved
+                        path="/practice"
+                        request=move |comment| PracticeAction::Comment {
+                            exercise_id: exercise_id.clone(),
+                            comment,
+                        } />
+                    <Show when=move || !recording()>
+                        <a class="download" href=session_export(&session) download="">"Export session"</a>
+                    </Show>
+                </div>
+            }
+        })}
+    }
+}
+
+pub fn session_export(session_id: &str) -> String {
+    format!("{API}/sessions/{session_id}/export")
 }
 
 #[component]

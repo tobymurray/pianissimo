@@ -51,6 +51,10 @@ fn not_found() -> Failure {
     Failure(StatusCode::NOT_FOUND, "Recording not found.".into())
 }
 
+fn conflict(message: &str) -> Failure {
+    Failure(StatusCode::CONFLICT, message.into())
+}
+
 fn internal(error: impl std::fmt::Display) -> Failure {
     eprintln!("pianissimo-web: {error}");
     Failure(
@@ -87,6 +91,8 @@ pub fn router(app: App, assets: &Path, access: Access) -> Router {
         .route("/recordings", get(list_recordings))
         .route("/recordings/capture", post(capture))
         .route("/recordings/{id}/{kind}", get(download_recording))
+        .route("/sessions", get(list_sessions))
+        .route("/sessions/{id}/export", get(export_session))
         .fallback(|| async { StatusCode::NOT_FOUND })
         .layer(DefaultBodyLimit::max(LESSON_LIMIT))
         .layer(SetResponseHeaderLayer::overriding(
@@ -267,8 +273,9 @@ async fn load_lesson(
     State(app): State<App>,
     body: CheckedJson<Lesson>,
 ) -> Result<Json<LessonSelection>> {
-    let lesson = parse(body)?;
+    let mut lesson = parse(body)?;
     lesson.validate().map_err(invalid)?;
+    lesson.assign_ids();
     set_selection(
         app,
         LessonSelection {
@@ -344,42 +351,49 @@ async fn practice(
 ) -> Result<Json<pianissimo_domain::PracticeState>> {
     let action = parse(body)?;
     let mut model = app.model();
-    let now = Instant::now();
-    if let Err(message) = model.practice.apply(action, now) {
+    let state = model.practice(action).map_err(|message| {
         model.publish(pianissimo_domain::Event::OperationFailed {
             operation: "practice".into(),
             message: message.clone(),
         });
-        return Err(invalid(message));
-    }
-    let snapshot = model.practice.snapshot(now);
-    model.publish(pianissimo_domain::Event::Practice(snapshot.clone()));
-    Ok(Json(snapshot))
+        invalid(message)
+    })?;
+    Ok(Json(state))
 }
 
 async fn capture(State(app): State<App>, body: CheckedJson<CaptureCommand>) -> Result<StatusCode> {
     let command = parse(body)?;
     command.validate().map_err(invalid)?;
-    let _command = app.command_lock.try_lock().map_err(|_| {
-        Failure(
-            StatusCode::CONFLICT,
-            "A piano command is already in progress.".into(),
-        )
-    })?;
+    // A comment only waits its turn, so it never blocks the button pressed after it.
+    let _command = if matches!(command, CaptureCommand::Comment { .. }) {
+        None
+    } else {
+        let guard = app.command_lock.try_lock();
+        Some(guard.map_err(|_| conflict("A piano command is already in progress."))?)
+    };
     let _instrument = app.instrument_lock.lock().await;
+    let mut before = None;
     if let CaptureCommand::Start { exercise } = &command {
         if app.model().selection.exercise_recording().as_ref() != Some(exercise) {
-            return Err(Failure(
-                StatusCode::CONFLICT,
-                "This exercise is no longer selected for recording.".into(),
+            return Err(conflict(
+                "This exercise is no longer selected for recording.",
             ));
         }
-    }
-    if matches!(command, CaptureCommand::Start { .. }) {
         instrument::apply_exercise_tempo(&app).await;
+        before = Some(app.model().begin_take());
     }
-    let result = instrument::capture(&app.daemon, &command).await;
-    if let Ok(observed) = instrument::observe(&app.daemon).await {
+    let result = match instrument::sync_context(&app).await {
+        Err(message) if before.is_some() => Err(message),
+        _ => instrument::capture(&app.daemon, &command).await,
+    };
+    let observed = instrument::observe(&app.daemon).await.ok();
+    if let (Err(_), Some(before)) = (&result, before) {
+        // A lost reply can still mean that the take started.
+        if !observed.as_ref().is_some_and(|recorder| recorder.recording) {
+            app.model().cancel_take(before);
+        }
+    }
+    if let Some(observed) = observed {
         app.model().observe_recorder(observed);
     }
     if let Err(message) = result {
@@ -387,6 +401,46 @@ async fn capture(State(app): State<App>, body: CheckedJson<CaptureCommand>) -> R
         return Err(Failure(StatusCode::SERVICE_UNAVAILABLE, message));
     }
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn list_sessions(
+    State(app): State<App>,
+) -> Result<Json<Vec<pianissimo_domain::SessionRecord>>> {
+    let live = app.model().practice.session_id().map(str::to_string);
+    let sessions = tokio::task::spawn_blocking(move || app.sessions.recent(live.as_deref()))
+        .await
+        .map_err(internal)?
+        .map_err(internal)?;
+    Ok(Json(sessions))
+}
+
+async fn export_session(State(app): State<App>, Param(id): Param<String>) -> Result<Response> {
+    // Wait for a comment or a stop that is already on its way to the recorder.
+    let _instrument = app.instrument_lock.lock().await;
+    let live = {
+        let model = app.model();
+        let live = model.practice.session_id().map(str::to_string);
+        if live.as_ref() == Some(&id) && model.recorder.recording {
+            return Err(conflict("Stop the recording before exporting its session."));
+        }
+        live
+    };
+    app.model().refresh_session();
+    app.save_sessions().await.map_err(internal)?;
+    let archive = tokio::task::spawn_blocking(move || app.sessions.export(&id, live.as_deref()))
+        .await
+        .map_err(internal)?
+        .map_err(internal)?
+        .ok_or_else(|| Failure(StatusCode::NOT_FOUND, "Session not found.".into()))?;
+    let disposition = format!("attachment; filename=\"{}\"", archive.filename);
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/zip".to_string()),
+            (header::CONTENT_DISPOSITION, disposition),
+        ],
+        archive.zip,
+    )
+        .into_response())
 }
 
 async fn list_recordings(

@@ -1,12 +1,18 @@
-use std::{io, path::Path, time::Duration};
+use std::{
+    io,
+    path::Path,
+    time::{Duration, Instant},
+};
 
 use pianissimo_domain::{CaptureCommand, MetronomeCommand, Recorder};
 use serde::Deserialize;
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::UnixStream,
-    time::timeout,
+    time::{interval, timeout, MissedTickBehavior},
 };
+
+use crate::state::App;
 
 async fn exchange(path: &Path, command: &str, wait: Duration) -> io::Result<String> {
     timeout(wait, async {
@@ -66,7 +72,7 @@ pub async fn apply(path: &Path, command: MetronomeCommand) -> Result<(), String>
 }
 
 /// Runs under the instrument lock so defaults and manual writes share one queue.
-pub async fn apply_exercise_tempo(app: &crate::state::App) {
+pub async fn apply_exercise_tempo(app: &App) {
     let pending = app.model().take_exercise_tempo();
     let Some(bpm) = pending else { return };
     let result = apply(&app.daemon, MetronomeCommand::Tempo { bpm }).await;
@@ -84,4 +90,59 @@ pub async fn apply_exercise_tempo(app: &crate::state::App) {
 pub async fn capture(path: &Path, command: &CaptureCommand) -> Result<(), String> {
     let payload = serde_json::to_string(command).map_err(|error| error.to_string())?;
     send(path, &format!("capture {payload}")).await
+}
+
+/// Tells the recorder about the session so it can link takes started at the
+/// piano. Runs under the instrument lock, and does nothing when up to date.
+pub async fn sync_context(app: &App) -> Result<(), String> {
+    let Some(update) = app.model().stale_context() else {
+        return Ok(());
+    };
+    let payload = serde_json::to_string(&update).map_err(|error| error.to_string())?;
+    send(&app.daemon, &format!("context {payload}")).await?;
+    app.model().recorder.context_token = Some(update.token);
+    Ok(())
+}
+
+/// Follows the recorder and keeps it and the session files up to date.
+pub async fn follow(app: App) {
+    let mut ticks = interval(Duration::from_millis(300));
+    ticks.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    let mut missed = 0_u8;
+    loop {
+        tokio::select! {
+            _ = ticks.tick() => {}
+            _ = app.session_changed.notified() => {}
+        }
+        if let Ok(_guard) = app.instrument_lock.try_lock() {
+            match observe(&app.daemon).await {
+                Ok(next) => {
+                    missed = 0;
+                    app.model().observe_recorder(next);
+                    // The recorder's snapshot shows whether to try again.
+                    let _ = sync_context(&app).await;
+                    apply_exercise_tempo(&app).await;
+                }
+                Err(error) => {
+                    missed = missed.saturating_add(1);
+                    if missed >= 2
+                        || matches!(
+                            error.kind(),
+                            io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+                        )
+                    {
+                        app.model().observe_recorder(Recorder::default());
+                    }
+                }
+            }
+            app.model().end_idle_session(Instant::now());
+            // Under the lock, so a take that fails to start leaves no session behind.
+            if app.model().session_unsaved() {
+                if let Err(error) = app.save_sessions().await {
+                    eprintln!("pianissimo-web: saving the session: {error}");
+                    app.failed("session", "The practice session could not be saved.");
+                }
+            }
+        }
+    }
 }

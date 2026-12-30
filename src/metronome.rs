@@ -11,7 +11,7 @@ use piano_sysex::fp10::{
 use piano_sysex::protocol::{identity_request, Identity, Message};
 use serde_json::Value;
 
-use crate::{control::Observed, midi::SysEx, practice::Practice};
+use crate::{control::Observed, metronome_log::MetronomeLog, midi::SysEx};
 
 const POLL_INTERVAL: Duration = Duration::from_millis(250);
 const RETRY_INTERVAL: Duration = Duration::from_secs(2);
@@ -59,7 +59,7 @@ impl State {
             accented: settings.accent,
         })
     }
-    fn snapshot(self) -> Metronome {
+    pub fn snapshot(self) -> Metronome {
         let tempo_unit = match self.tempo_unit {
             NoteUnit::Half => "half",
             NoteUnit::DottedQuarter => "dotted-quarter",
@@ -144,7 +144,7 @@ struct Piano {
     midi: SysEx,
     instrument: Option<Fp10>,
     unsupported: bool,
-    practice: Arc<Mutex<Practice>>,
+    log: Arc<Mutex<MetronomeLog>>,
     observed: Observed,
 }
 
@@ -209,6 +209,7 @@ impl Piano {
     }
 
     fn read_state(&mut self) -> Reply {
+        let asked = Instant::now();
         let result = (|| {
             self.unsupported = false;
             let piano = self.identify()?;
@@ -216,10 +217,10 @@ impl Piano {
             let settings = self.read(piano, fp10::read_settings())?;
             State::from_snapshots(playback, settings)
         })();
-        self.practice
+        self.log
             .lock()
             .unwrap()
-            .observe(result.as_ref().ok().copied());
+            .observe(asked, result.as_ref().ok().copied());
         self.observed.lock().unwrap().piano = match &result {
             Ok(state) => PianoStatus::Ready {
                 metronome: state.snapshot(),
@@ -290,7 +291,7 @@ fn open_access_lock() -> std::io::Result<File> {
 
 pub fn run(
     midi: SysEx,
-    practice: Arc<Mutex<Practice>>,
+    log: Arc<Mutex<MetronomeLog>>,
     observed: Observed,
     requests: mpsc::Receiver<Request>,
 ) {
@@ -305,7 +306,7 @@ pub fn run(
         midi,
         instrument: None,
         unsupported: false,
-        practice,
+        log,
         observed,
     };
     let mut next_poll = Instant::now();
@@ -340,7 +341,7 @@ pub fn run(
                         }
                     }
                     Ok(_) => {
-                        piano.practice.lock().unwrap().observe(None);
+                        piano.log.lock().unwrap().observe(Instant::now(), None);
                         piano.observed.lock().unwrap().piano = PianoStatus::Unavailable {
                             reason: "FP-10 MIDI is busy with a diagnostic.".into(),
                         };

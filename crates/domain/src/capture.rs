@@ -1,7 +1,9 @@
 //! Exercise-linked capture and the date-organized recording identifier.
 use serde::{Deserialize, Serialize};
 
-use crate::check_text;
+use crate::{check_text, Exercise};
+
+pub const COMMENT_LIMIT: usize = 2000;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -13,6 +15,16 @@ pub struct ExerciseLink {
 }
 
 impl ExerciseLink {
+    /// Lessons receive explicit exercise IDs when they are loaded.
+    pub(crate) fn new(lesson_id: &str, lesson_title: &str, exercise: &Exercise) -> Self {
+        Self {
+            lesson_id: lesson_id.into(),
+            exercise_id: exercise.id.clone().unwrap_or_default(),
+            lesson_title: lesson_title.into(),
+            exercise_title: exercise.title.clone(),
+        }
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         validate_slug(&self.lesson_id)?;
         validate_slug(&self.exercise_id)?;
@@ -30,6 +42,8 @@ pub enum ExerciseCapture {
     Saved {
         exercise: ExerciseLink,
         id: String,
+        session_id: String,
+        take_number: u32,
     },
     Empty {
         exercise: ExerciseLink,
@@ -43,10 +57,23 @@ pub enum ExerciseCapture {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "action", deny_unknown_fields)]
 pub enum CaptureCommand {
-    Start { exercise: ExerciseLink },
-    Stop { exercise: ExerciseLink },
-    Keep { id: String },
-    Discard { id: String },
+    Start {
+        exercise: ExerciseLink,
+    },
+    Stop {
+        exercise: ExerciseLink,
+    },
+    Keep {
+        id: String,
+    },
+    Discard {
+        id: String,
+    },
+    /// Replaces the comment on any saved take. Empty text removes it.
+    Comment {
+        id: String,
+        comment: String,
+    },
 }
 
 impl CaptureCommand {
@@ -57,8 +84,22 @@ impl CaptureCommand {
                 Some(parsed) if parsed.exercise.is_some() => Ok(()),
                 _ => Err("Invalid exercise take ID.".into()),
             },
+            Self::Comment { id, comment } => {
+                RecordingId::parse(id).ok_or("Invalid take ID.")?;
+                validate_comment(comment)
+            }
         }
     }
+}
+
+pub fn validate_comment(comment: &str) -> Result<(), String> {
+    check_text(comment, COMMENT_LIMIT, false).map_err(|error| format!("Comment: {error}"))
+}
+
+/// Trims a comment and treats blank text as no comment.
+pub fn normalize_comment(comment: &str) -> Option<String> {
+    let comment = comment.trim();
+    (!comment.is_empty()).then(|| comment.into())
 }
 
 pub(crate) fn validate_slug(value: &str) -> Result<(), String> {

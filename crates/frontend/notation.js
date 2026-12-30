@@ -1,11 +1,16 @@
-const scoreDraws = new WeakMap();
+// The page reuses a container when one score follows another, so each holds one.
+const scores = new WeakMap();
 
 export function refreshScoreTheme(container) {
-    scoreDraws.get(container)?.();
+    scores.get(container)?.draw?.();
 }
 
 // The validated, inline MusicXML is parsed as XML and never inserted as HTML.
 export async function renderScore(container, xml) {
+    scores.get(container)?.resize?.disconnect();
+    container.replaceChildren();
+    const current = {};
+    scores.set(container, current);
     const document = new DOMParser().parseFromString(xml, "application/xml");
     if (document.documentElement.localName !== "score-partwise" || document.querySelector("parsererror")) {
         throw new Error("The score could not be parsed.");
@@ -21,7 +26,8 @@ export async function renderScore(container, xml) {
         drawingParameters: "compacttight",
     });
     await score.load(document);
-    if (!container.isConnected) return;
+    // Another score can take over while this one loads.
+    if (!container.isConnected || scores.get(container) !== current) return;
     let width = -1;
     let ink;
     const draw = () => {
@@ -42,7 +48,6 @@ export async function renderScore(container, xml) {
     };
     const resize = new ResizeObserver(draw);
     draw();
-    scoreDraws.set(container, draw);
+    Object.assign(current, { draw, resize });
     resize.observe(container);
-    return () => resize.disconnect();
 }

@@ -49,8 +49,13 @@ emit a compound DT1 containing the new notation, tempo, and meter. Pianissimo
 reads both blocks roughly twice a second to detect changes without a complete
 notification, and leaves the dashboard flag alone. Both blocks must agree on
 the meter. Observation timestamps are the times of successful reads and can
-lag physical changes. Changes that occur and reverse between reads may be
+lag physical changes, so take metadata also gives the start of the read before. Changes that occur and reverse between reads may be
 missed. The daemon does not record a metronome beat phase.
+
+Roland's MIDI implementation chart for the FP-10 lists System Real Time clock
+and start/stop commands as neither transmitted nor received, and the panel test
+showed no message per beat while the metronome ran. Beat times are therefore
+not observable over USB MIDI, and take metadata reports them as unavailable.
 
 ## USB diagnostics
 

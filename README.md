@@ -3,7 +3,8 @@
 A small Rust daemon that records MIDI from a **Roland FP-10** on a Raspberry Pi
 and saves it as Standard MIDI Files, organised by date. The piano keyboard
 controls recording. The optional LAN web interface adds FP-10 metronome
-controls, guided practice, and recording downloads.
+controls, guided practice, and recording downloads. It exports a practice session
+as a ZIP that a person, an LLM, or a MIDI analyser can assess.
 
 ## How it works
 
@@ -16,7 +17,8 @@ hold, so a gesture can't fire in the middle of a piece:
 | Hold **highest key (C8)** | delete the most recent recording | low descending = deleted, flat two notes = nothing to delete |
 
 The control gestures are never written into the recording, and leading/trailing
-silence is trimmed (file starts at the first note, ends at the last).
+silence is trimmed (file starts at the first note or pedal event, ends at the
+last). A key or pedal still down when recording stops is released at that moment.
 
 Delete is intentionally limited: it only removes the most recent file, and only
 within 60 s of it being saved. After that, the take stays put. Deleted files are
@@ -34,12 +36,14 @@ Recordings land in:
 |------|---------|
 | `src/main.rs` | daemon lifecycle and reconnection |
 | `src/midi.rs`, `src/metronome.rs` | ALSA transport and FP-10 control via `piano-sysex` |
-| `src/recording.rs`, `src/practice.rs` | recording gestures, MIDI files, and practice sidecars |
+| `src/recording.rs`, `src/metronome_log.rs`, `src/exercise_capture.rs` | recording gestures, MIDI files, and take metadata |
 | `src/control.rs`, `src/agent.rs` | recorder socket and SSH-friendly CLI |
 | `crates/domain` | shared lesson validation, API types, and WebSocket events |
-| `crates/web` | Axum server, session clock, lesson state, and read-only recording library |
+| `crates/web` | Axum server, practice sessions, lesson state, recording library, and session export |
+| `crates/analysis` | **PC-side**: `pianissimo-analyse`, which measures the takes in session exports, checks evaluations of them, and keeps a player profile |
 | `crates/frontend` | Leptos CSR interface, CSS, and bundled MusicXML renderer |
 | `src/bin/fp10-probe.rs` | standalone USB MIDI diagnostic |
+| `examples/simulated-fp10.rs` | stand-in for the piano, used by `tests/workflow.mjs` |
 | `.cargo/config.toml` | default build target = Pi (aarch64) + cross linker |
 | `sysroot/` | aarch64 `libasound` vendored from the Pi (for cross-linking) |
 | `build.sh` | cross-compile the binaries and build the WASM frontend |
@@ -134,17 +138,17 @@ queries.
 
 ### Practice sidecars
 
-Each take has a sibling `.json` file with schema `version: 1`. It contains
-UTC start and stop timestamps, elapsed microseconds, and the most recently
-observed metronome state at recording start. Changes include their UTC
-observation timestamp, their microsecond offset from recording start, and
-the observed state. A `null` state marks an unavailable observation.
+Each take has a sibling `.json` file with `schema_version: 3`. It holds the
+recording times, the metronome state at the start and each change, an optional
+comment, and, for a take made during a practice session, the session, the take
+number, the complete exercise, and the progress at the start and stop.
 
-`midi_zero_offset_us` is the elapsed time from recording start to MIDI tick
-zero after leading silence is trimmed. Subtract it from a change offset to
-place the observation on the trimmed timeline. These are observation
-timestamps rather than beat-phase measurements. MIDI still uses its original
-fixed-tempo timebase, independently of the metronome's BPM.
+MIDI events and metronome observations share one monotonic clock. The MIDI file
+keeps every event unquantized at 50 µs per tick, and `midi_zero_offset_us` places
+tick zero on that clock. Metronome changes are found by polling, so each carries
+the interval in which it happened. The FP-10 doesn't report when its metronome
+clicks, so `metronome_beats_us` is null rather than estimated. The
+[export format](docs/session-export.md) documents every field.
 
 The delete gesture moves both files to `.trash/`. Backup includes sidecars
 and rendering continues to consume only the MIDI files.
@@ -162,13 +166,15 @@ has enough RAM for the full Salamander Grand Piano SoundFont (a Pi can't load th
 ./pull-render.sh
 ```
 
-1. rsync new `.mid` takes from the Pi into `~/Music/piano/`, mirroring the date
-   tree and propagating deletes. This is the off-Pi backup.
-2. Render any take that's missing audio to a sibling `.flac` (the archive copy)
+1. Copy the Pi's entire recordings tree into `/mnt/data/pianissimo/`, preserving
+   the `YYYY/YYYY-MM-DD/` layout and `.trash/` for recovery. Existing archive
+   files are kept regardless of what is on the Pi. Mount `/mnt/data` first or
+   choose a different archive directory with `PIANISSIMO_LIB`.
+2. Render any take outside `.trash/` that's missing audio to a sibling `.flac`
    with FluidSynth + Salamander, peak-normalized to −1 dBFS so soft takes stay
    audible without flattening the dynamics, then a 320 kbps `.mp3` for sharing
-   over Signal and the like. It only writes files that don't already exist.
-3. Prune any `.flac`/`.mp3` whose `.mid` was deleted on the Pi.
+   over Signal and the like. The script copies the recordings even if the
+   SoundFont is missing.
 
 One-time setup on the PC: FluidSynth + ffmpeg installed, and the SoundFont at
 `~/.local/share/soundfonts/SalamanderGrandPiano-V3.sf2` (full Salamander SF2,

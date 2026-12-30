@@ -2,11 +2,29 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
+mod assessment;
 mod capture;
-pub use capture::{date_directory, CaptureCommand, ExerciseCapture, ExerciseLink, RecordingId};
+mod session;
+mod take;
+pub use assessment::{Assessment, ExpectedEvent, Improvisation, PitchMatch, Voicing};
+pub use capture::{
+    date_directory, normalize_comment, validate_comment, CaptureCommand, ExerciseCapture,
+    ExerciseLink, RecordingId, COMMENT_LIMIT,
+};
+pub use session::{
+    CompletionStatus, ExerciseRecord, ExerciseResult, SessionManifest, SessionRecord,
+    SessionStatus, TakeEntry, SESSION_SCHEMA_VERSION,
+};
+pub use take::{
+    ContextUpdate, MetronomeChange, MetronomeReading, PracticeProgress, RecorderReleases,
+    TakeContext, TakeMetadata, TakePractice, TakeTiming, TimingSource, MIDI_TICK_US,
+    TAKE_SCHEMA_VERSION,
+};
 
 pub const API: &str = "/api/v1";
 pub const LESSON_LIMIT: usize = 512 * 1024;
+/// Storing a lesson writes its defaults out in full, which makes it larger.
+pub const STORED_LESSON_LIMIT: usize = 4 * LESSON_LIMIT;
 pub const METERS: [&str; 13] = [
     "2/2", "3/2", "2/4", "3/4", "4/4", "5/4", "6/4", "7/4", "3/8", "6/8", "8/8", "9/8", "12/8",
 ];
@@ -51,6 +69,9 @@ pub struct Recorder {
     pub recordings_revision: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exercise_capture: Option<ExerciseCapture>,
+    /// Token of the practice context the recorder holds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_token: Option<String>,
 }
 
 impl Default for Recorder {
@@ -60,6 +81,7 @@ impl Default for Recorder {
             recording: false,
             recordings_revision: 0,
             exercise_capture: None,
+            context_token: None,
         }
     }
 }
@@ -123,7 +145,7 @@ fn validate_meter(meter: &str) -> Result<(), String> {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Lesson {
     pub schema_version: u32,
@@ -135,7 +157,7 @@ pub struct Lesson {
     pub exercises: Vec<Exercise>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Exercise {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -153,6 +175,8 @@ pub struct Exercise {
     pub meter: Option<String>,
     #[serde(default = "one")]
     pub repetitions: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assessment: Option<Assessment>,
 }
 
 fn one() -> u16 {
@@ -203,6 +227,20 @@ fn check_text(text: &str, max: usize, required: bool) -> Result<(), String> {
 }
 
 impl Lesson {
+    /// Makes the IDs used in recordings and session records explicit.
+    pub fn assign_ids(&mut self) {
+        self.id = Some(self.recording_id());
+        for (index, exercise) in self.exercises.iter_mut().enumerate() {
+            exercise.id = Some(exercise.recording_id(index));
+        }
+    }
+
+    pub fn recording_id(&self) -> String {
+        self.id
+            .clone()
+            .unwrap_or_else(|| capture::slugify(&self.title, "lesson"))
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         if self.schema_version != 1 {
             return Err("Unsupported lesson schema version. Use schema_version 1.".into());
@@ -263,6 +301,9 @@ impl Exercise {
             return Err("Meter must be a time signature such as 4/4 or 6/8.".into());
         }
         validate_repetitions(self.repetitions)?;
+        if let Some(assessment) = &self.assessment {
+            assessment.validate(self.meter.as_deref())?;
+        }
         match &self.content {
             None => Ok(()),
             Some(Content::Text { text }) => check_text(text, 8000, true),
@@ -336,7 +377,7 @@ pub fn validate_repetitions(count: u16) -> Result<(), String> {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct LessonSelection {
     pub lesson: Option<Lesson>,
     pub exercise_index: usize,
@@ -346,20 +387,17 @@ impl LessonSelection {
     pub fn current_exercise(&self) -> Option<&Exercise> {
         self.lesson.as_ref()?.exercises.get(self.exercise_index)
     }
+    /// The selected exercise, if its lesson offers a Record button for it.
     pub fn exercise_recording(&self) -> Option<ExerciseLink> {
         let lesson = self.lesson.as_ref()?;
         let exercise = self
             .current_exercise()
             .filter(|exercise| exercise.recording)?;
-        Some(ExerciseLink {
-            lesson_id: lesson
-                .id
-                .clone()
-                .unwrap_or_else(|| capture::slugify(&lesson.title, "lesson")),
-            exercise_id: exercise.recording_id(self.exercise_index),
-            lesson_title: lesson.title.clone(),
-            exercise_title: exercise.title.clone(),
-        })
+        Some(ExerciseLink::new(
+            &lesson.recording_id(),
+            &lesson.title,
+            exercise,
+        ))
     }
 }
 
@@ -376,13 +414,34 @@ pub enum PracticePhase {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PracticeState {
+    /// Set from the start of a session until the next one begins.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
     pub phase: PracticePhase,
-    pub session_ms: u64,
-    pub active_ms: u64,
+    pub session_us: u64,
+    pub active_us: u64,
     pub session_running: bool,
     pub session_finished: bool,
     pub repetitions_target: u16,
     pub repetitions_completed: u16,
+    /// Also counts earlier passes through the exercise in this session.
+    pub repetitions_total: u32,
+    /// The student's comment on the selected exercise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comment: Option<String>,
+}
+
+impl PracticeState {
+    /// Advances the running clocks of a state received `elapsed_us` ago.
+    pub fn after(mut self, elapsed_us: u64) -> Self {
+        if self.session_running {
+            self.session_us += elapsed_us;
+        }
+        if self.phase == PracticePhase::Active {
+            self.active_us += elapsed_us;
+        }
+        self
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -393,14 +452,21 @@ pub enum PracticeAction {
     Resume,
     Complete,
     FinishSession,
-    Repetitions { count: u16 },
+    Repetitions {
+        count: u16,
+    },
+    /// Replaces the comment on an exercise. Empty text removes it.
+    Comment {
+        exercise_id: String,
+        comment: String,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "event", content = "data")]
 pub enum Event {
     Heartbeat,
-    Snapshot(Snapshot),
+    Snapshot(Box<Snapshot>),
     Piano(Piano),
     Metronome(Metronome),
     Recording(RecordingUpdate),
@@ -447,6 +513,12 @@ pub struct Recording {
     pub has_metadata: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exercise: Option<ExerciseLink>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub take_number: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comment: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -460,8 +532,12 @@ mod tests {
 
     #[test]
     fn validates_example_and_rejects_bad_versions_and_exercises() {
-        let mut lesson: Lesson =
-            serde_json::from_str(include_str!("../../../lessons/example.json")).unwrap();
+        let mut lesson: Lesson = serde_json::from_value(serde_json::json!({
+            "schema_version": 1, "title": "Fixture", "exercises": [
+                {"title": "First", "meter": "4/4", "repetitions": 2}
+            ]
+        }))
+        .unwrap();
         lesson.validate().unwrap();
         lesson.schema_version = 2;
         assert!(lesson.validate().is_err());
@@ -471,6 +547,38 @@ mod tests {
         assert!(!valid_meter("4/5"));
         assert!(valid_meter("11/8"));
         assert!(validate_meter("11/8").is_err());
+    }
+
+    #[test]
+    fn assigned_ids_are_stable_and_link_the_selected_exercise() {
+        let mut lesson: Lesson = serde_json::from_value(serde_json::json!({
+            "schema_version": 1, "title": "Évening warm-up!", "exercises": [
+                {"title": "Same"}, {"title": "Same", "recording": true}, {"id": "own", "title": "Third"}
+            ]
+        }))
+        .unwrap();
+        lesson.validate().unwrap();
+        lesson.assign_ids();
+        let assigned = lesson.clone();
+        lesson.assign_ids();
+        assert_eq!(lesson, assigned);
+        let ids: Vec<_> = lesson
+            .exercises
+            .iter()
+            .map(|e| e.id.as_deref().unwrap())
+            .collect();
+        assert_eq!(ids, ["e1-same", "e2-same", "own"]);
+        let mut selection = LessonSelection {
+            lesson: Some(lesson),
+            exercise_index: 1,
+        };
+        let link = selection.exercise_recording().unwrap();
+        assert_eq!(
+            (link.lesson_id.as_str(), link.exercise_id.as_str()),
+            ("vening-warm-up", "e2-same")
+        );
+        selection.exercise_index = 2;
+        assert!(selection.exercise_recording().is_none());
     }
 
     #[test]

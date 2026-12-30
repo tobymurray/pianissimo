@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-use pianissimo_domain::{API, LESSON_LIMIT};
+use pianissimo_domain::{API, LESSON_LIMIT, STORED_LESSON_LIMIT};
 
 pub fn cli(args: &[String]) -> Result<(), String> {
     let mut body = Vec::new();
@@ -65,7 +65,7 @@ pub fn cli(args: &[String]) -> Result<(), String> {
         .and_then(|_| stream.write_all(&body)).map_err(|e| e.to_string())?;
     let mut response = String::new();
     stream
-        .take(2 * LESSON_LIMIT as u64)
+        .take(STORED_LESSON_LIMIT as u64)
         .read_to_string(&mut response)
         .map_err(|e| e.to_string())?;
     let (head, body) = response

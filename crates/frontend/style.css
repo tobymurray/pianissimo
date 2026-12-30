@@ -63,19 +63,19 @@
 * { box-sizing: border-box; }
 body { margin: 0; }
 button, input, select { font: inherit; }
-button, select, input, .downloads a {
+button, select, input, .downloads a, .download {
     min-height: 48px;
     border: 1px solid var(--control-border);
     border-radius: 9px;
     background: var(--control);
     color: inherit;
 }
-button, .downloads a {
+button, .downloads a, .download {
     cursor: pointer;
     font-weight: 650;
     padding: .6rem .95rem;
 }
-button:hover:not(:disabled), .downloads a:hover { border-color: var(--accent); background: var(--accent-soft); }
+button:hover:not(:disabled), .downloads a:hover, .download:hover { border-color: var(--accent); background: var(--accent-soft); }
 button:disabled, input:disabled, select:disabled { color: var(--disabled-ink); background: var(--disabled-bg); cursor: default; }
 button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible {
     outline: 3px solid var(--focus);
@@ -176,6 +176,8 @@ h2, p { margin: 0; }
 .exercise-navigation button { min-width: 46px; padding-inline: .55rem; }
 .exercise p { white-space: pre-wrap; overflow-wrap: anywhere; }
 .exercise .lesson-instructions { color: var(--muted); margin-top: .75rem; font-size: 1.02rem; line-height: 1.5; }
+.lesson-notes { margin-top: 1rem; }
+.lesson-notes summary { color: var(--muted); cursor: pointer; width: fit-content; }
 .instructions { margin-top: .65rem; font-size: clamp(1.15rem, 2.15vw, 1.55rem); line-height: 1.5; }
 .exercise-text { margin-top: 1rem; font-weight: 650; font-size: 1.2rem; }
 .exercise-target { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 12px; margin-top: 4px; color: var(--muted); }
@@ -183,6 +185,15 @@ h2, p { margin: 0; }
 .quiet-button { background: transparent; border-color: transparent; color: var(--muted); }
 .chords { display: flex; flex-wrap: wrap; gap: 10px; list-style: none; padding: 0; }
 .chords li { background: var(--accent-soft); border-radius: 7px; padding: .4rem 1rem; font-size: 1.4rem; font-weight: 700; }
+.lesson-summary { list-style: none; margin: 18px 0 0; padding: 0; }
+.lesson-summary li { display: flex; justify-content: space-between; gap: 6px 18px; padding: .6rem 0; border-top: 1px solid var(--line); color: var(--muted); }
+.lesson-summary li:last-child { border-bottom: 1px solid var(--line); }
+.lesson-summary li span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.lesson-summary li span:last-child { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.lesson-summary .played { color: var(--text); }
+.lesson-summary .played span:last-child { color: var(--accent); }
+.ending .practice-transport { border-top: 0; margin-top: 0; }
+.exercise h1 + .practice-actions { margin-top: 18px; }
 .score { margin: 16px 0 0; border: 1px solid var(--line); border-radius: 7px; background: var(--score-bg); color: var(--score-ink); padding: 10px; }
 .notation { min-width: 0; overflow: auto; }
 .score p { margin: .5rem; }
@@ -219,6 +230,12 @@ h2, p { margin: 0; }
 .take-description span { color: var(--muted); overflow-wrap: anywhere; }
 .discard-capture:not(:disabled) { color: var(--warning-text); }
 .complete { color: var(--accent); font-weight: 700; }
+.session-notes { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin-top: 10px; }
+.comment-field { display: flex; align-items: center; flex: 1 1 260px; gap: 4px 10px; min-width: 0; }
+.comment-field input { flex: 1 1 auto; min-width: 0; padding: .4rem .7rem; }
+.comment-field span:empty { display: none; }
+.comment-field span { color: var(--muted); font-size: .9rem; }
+.comment-field span.failed { color: var(--warning-text); }
 .practice-feedback, .command-feedback { color: var(--warning-text); line-height: 1.4; overflow-wrap: anywhere; }
 .practice-feedback:not(:empty) { margin-top: 12px; }
 .command-feedback:not(:empty) { margin-top: 8px; }
@@ -303,7 +320,12 @@ h2, p { margin: 0; }
 .recording-exercise ~ time { display: block; font-size: .95rem; color: var(--muted); }
 .recording-meta { margin-top: .3rem; color: var(--muted); }
 .downloads { display: flex; gap: 8px; }
-.downloads a { display: inline-flex; align-items: center; text-decoration: none; color: var(--accent); }
+.downloads a, .download { display: inline-flex; align-items: center; text-decoration: none; color: var(--accent); }
+.recording > div:first-child { flex: 1 1 260px; min-width: 0; }
+.recording .comment-field { margin-top: .5rem; max-width: 640px; }
+.sessions { margin-bottom: 18px; }
+.sessions h2 { padding-top: 18px; font-size: 1.12rem; }
+.sessions time { display: block; font-size: .95rem; color: var(--muted); }
 
 @media (max-width: 870px) and (orientation: portrait), (max-width: 740px) {
     .masthead-inner { grid-template-columns: 1fr 1fr; }
