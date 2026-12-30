@@ -68,10 +68,15 @@ active clock. Completing a repetition stops active time until the next
 repetition starts. Navigation preserves the current session and repetition
 counts and pauses active time. Finishing all exercises or choosing **End
 session** stops both clocks. Timers and repetition progress are held in memory.
-**Set metronome** applies the target meter before its BPM, because an FP-10
-meter change can convert the tempo unit. The horizontal metronome strip
-keeps tempo, adjustments, and start/stop visible above the lesson. Open
-**Settings** in the strip for direct tempo entry, meter, volume, and presets.
+Pianissimo sets the FP-10 to the exercise's target BPM when you load a
+lesson, change exercises, or reconnect the piano. It waits if a take is
+still recording and keeps the metronome's current running state. You can
+adjust the tempo after the default is set. Use **Set metronome** to apply
+the exercise meter along with its BPM. The FP-10 may convert its current
+tempo when the meter changes, so this button applies the meter first.
+The metronome strip keeps tempo, adjustments, and start/stop visible above
+the lesson. Open **Settings** for direct tempo entry, meter, volume, and
+presets.
 
 Exercises with `"recording": true` show a **Record** button beside the
 practice controls. **Stop recording** saves each non-empty take immediately.

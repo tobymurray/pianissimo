@@ -51,6 +51,8 @@ def run(binary, directory, web_binary=None, assets=None):
                PIANISSIMO_WEB_SOCKET=str(directory / "web.sock"),
                PIANISSIMO_LESSON_FILE=str(directory / "lesson.json"))
 
+    # Start the legacy recorder regression with no exercise tempo selected.
+    (directory / "lesson.json").write_text('{"lesson":null,"exercise_index":0}')
     web = None
     url = None
 
@@ -168,8 +170,12 @@ def run(binary, directory, web_binary=None, assets=None):
         assert not midi.exists() and not midi.with_suffix(".json").exists()
         if web_binary:
             lesson = {"schema_version": 1, "title": "Hardware test", "id": "hardware-test",
-                      "exercises": [{"title": "Even pulse", "id": "even-pulse", "recording": True}]}
+                      "exercises": [{"title": "Even pulse", "id": "even-pulse",
+                                     "tempo": 76, "recording": True}]}
             api("/lesson", lesson, method="PUT")
+            wait_for(lambda: api("/state")["recorder"]["piano"].get("metronome", {}).get("bpm") == 76)
+            assert cli("status")["bpm"] == 76
+            assert cli("tempo", "85")["bpm"] == 85
             capture_url = "/recordings/capture"
             exercise = {"lesson_id": "hardware-test", "exercise_id": "even-pulse",
                         "lesson_title": "Hardware test", "exercise_title": "Even pulse"}
@@ -197,7 +203,10 @@ def run(binary, directory, web_binary=None, assets=None):
             api(capture_url, {"action": "keep", "id": explicitly_kept})
             assert "exercise_capture" not in api("/state")["recorder"]
             assert {take["id"] for take in api("/recordings")} == {kept_by_default, explicitly_kept}
-            print("PASS: linked exercise capture, default keep, review after web restart, explicit keep, paired discard")
+            api("/lesson", method="DELETE")
+            cli("tempo", "85")
+            print("PASS: exercise tempo readback, linked capture, default keep, review after web restart, "
+                  "explicit keep, paired discard")
         stop(daemon)
         daemon = start()
         restarted = wait_for(status)

@@ -238,6 +238,15 @@ async fn metronome(
         )
     })?;
     let _instrument = app.instrument_lock.lock().await;
+    if matches!(
+        command,
+        MetronomeCommand::Tempo { .. }
+            | MetronomeCommand::AdjustTempo { .. }
+            | MetronomeCommand::Meter { .. }
+            | MetronomeCommand::Target { .. }
+    ) {
+        app.model().override_exercise_tempo();
+    }
     if let Err(message) = instrument::apply(&app.daemon, command).await {
         let observed = instrument::observe(&app.daemon).await.unwrap_or_default();
         app.model().observe_recorder(observed);
@@ -365,6 +374,9 @@ async fn capture(State(app): State<App>, body: CheckedJson<CaptureCommand>) -> R
                 "This exercise is no longer selected for recording.".into(),
             ));
         }
+    }
+    if matches!(command, CaptureCommand::Start { .. }) {
+        instrument::apply_exercise_tempo(&app).await;
     }
     let result = instrument::capture(&app.daemon, &command).await;
     if let Ok(observed) = instrument::observe(&app.daemon).await {

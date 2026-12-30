@@ -66,6 +66,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     Ok(next) => {
                         missed = 0;
                         app.model().observe_recorder(next);
+                        instrument::apply_exercise_tempo(&app).await;
                     }
                     Err(error) => {
                         missed = missed.saturating_add(1);

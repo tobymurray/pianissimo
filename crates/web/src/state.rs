@@ -7,7 +7,8 @@ use std::{
 };
 
 use pianissimo_domain::{
-    Event, EventFrame, Lesson, LessonSelection, Recorder, RecordingUpdate, Snapshot, LESSON_LIMIT,
+    Event, EventFrame, Lesson, LessonSelection, Piano, Recorder, RecordingUpdate, Snapshot,
+    LESSON_LIMIT,
 };
 use tokio::sync::{broadcast, Mutex as AsyncMutex};
 
@@ -27,6 +28,7 @@ pub struct Model {
     pub selection: LessonSelection,
     pub practice: Practice,
     lesson_path: PathBuf,
+    pending_exercise_tempo: Option<u16>,
     revision: u64,
     events: broadcast::Sender<EventFrame>,
 }
@@ -35,6 +37,7 @@ impl App {
     pub fn open(daemon: PathBuf, recordings: PathBuf, lesson_path: PathBuf) -> io::Result<Self> {
         let selection = load_lesson(&lesson_path)?;
         let practice = Practice::new(&selection);
+        let pending_exercise_tempo = exercise_tempo(&selection);
         let (events, _) = broadcast::channel(32);
         Ok(Self {
             inner: Arc::new(Mutex::new(Model {
@@ -42,6 +45,7 @@ impl App {
                 selection,
                 practice,
                 lesson_path,
+                pending_exercise_tempo,
                 revision: 0,
                 events,
             })),
@@ -95,6 +99,9 @@ impl Model {
     pub fn observe_recorder(&mut self, next: Recorder) {
         let previous = std::mem::replace(&mut self.recorder, next.clone());
         if previous.piano != next.piano {
+            if matches!(next.piano, Piano::Offline | Piano::Disconnected) {
+                self.pending_exercise_tempo = exercise_tempo(&self.selection);
+            }
             match (previous.piano.metronome(), next.piano.metronome()) {
                 (Some(_), Some(metronome)) => self.publish(Event::Metronome(metronome.clone())),
                 _ => self.publish(Event::Piano(next.piano)),
@@ -110,6 +117,20 @@ impl Model {
                 exercise_capture: next.exercise_capture,
             }));
         }
+    }
+
+    pub fn take_exercise_tempo(&mut self) -> Option<u16> {
+        if self.recorder.recording {
+            return None;
+        }
+        let current_bpm = self.recorder.piano.metronome()?.bpm;
+        self.pending_exercise_tempo
+            .take()
+            .filter(|bpm| *bpm != current_bpm)
+    }
+
+    pub fn override_exercise_tempo(&mut self) {
+        self.pending_exercise_tempo = None;
     }
 
     pub fn select(&mut self, selection: LessonSelection, replace: bool) -> io::Result<()> {
@@ -130,6 +151,7 @@ impl Model {
             self.practice.select(selection.exercise_index, now);
         }
         let practice = self.practice.snapshot(now);
+        self.pending_exercise_tempo = exercise_tempo(&selection);
         self.selection = selection.clone();
         self.publish(Event::LessonChanged {
             selection,
@@ -137,6 +159,10 @@ impl Model {
         });
         Ok(())
     }
+}
+
+fn exercise_tempo(selection: &LessonSelection) -> Option<u16> {
+    selection.current_exercise()?.tempo
 }
 
 fn load_lesson(path: &Path) -> io::Result<LessonSelection> {

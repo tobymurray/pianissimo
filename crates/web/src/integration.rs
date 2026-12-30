@@ -442,3 +442,134 @@ async fn capture_rejects_stale_or_unmarked_exercises_and_unsafe_ids() {
         .unwrap();
     assert_eq!(invalid.status(), 409);
 }
+
+#[tokio::test]
+async fn exercise_tempo_follows_selection_and_reconnect_without_overwriting_manual_tempo() {
+    use crate::instrument;
+    use tokio::{
+        io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+        net::UnixListener,
+    };
+
+    let setup = Fixture::start().await;
+    let listener = UnixListener::bind(&setup.app.daemon).unwrap();
+    let piano = std::sync::Arc::new(std::sync::Mutex::new(Recorder {
+        piano: Piano::Ready {
+            metronome: Metronome {
+                bpm: 108,
+                tempo_unit: "quarter".into(),
+                beat: "4/4".into(),
+                volume: 5,
+                running: true,
+                accented: false,
+            },
+        },
+        recording: true,
+        ..Recorder::default()
+    }));
+    let commands = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let fake = {
+        let piano = piano.clone();
+        let commands = commands.clone();
+        tokio::spawn(async move {
+            loop {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut line = String::new();
+                BufReader::new(&mut socket)
+                    .read_line(&mut line)
+                    .await
+                    .unwrap();
+                let reply = if line.trim() == "observe" {
+                    serde_json::to_value(&*piano.lock().unwrap()).unwrap()
+                } else {
+                    let bpm: u16 = line.trim().strip_prefix("tempo ").unwrap().parse().unwrap();
+                    let mut piano = piano.lock().unwrap();
+                    let Piano::Ready { metronome } = &mut piano.piano else {
+                        unreachable!()
+                    };
+                    metronome.bpm = bpm;
+                    commands.lock().unwrap().push(bpm);
+                    json!({"ok": true})
+                };
+                socket
+                    .write_all(format!("{reply}\n").as_bytes())
+                    .await
+                    .unwrap();
+            }
+        })
+    };
+
+    let sync_tempo = || async {
+        let _guard = setup.app.instrument_lock.lock().await;
+        let observed = instrument::observe(&setup.app.daemon).await.unwrap();
+        setup.app.model().observe_recorder(observed);
+        instrument::apply_exercise_tempo(&setup.app).await;
+    };
+    let selected = json!({"schema_version": 1, "title": "Tempo test", "exercises": [
+        {"title":"Warm-up", "tempo":66, "meter":"3/4"},
+        {"title":"Pulse", "tempo":92},
+        {"title":"Free tempo"}
+    ]});
+    setup
+        .client
+        .put(setup.http("/lesson"))
+        .json(&selected)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    sync_tempo().await;
+    assert!(
+        commands.lock().unwrap().is_empty(),
+        "A recording is in progress."
+    );
+
+    piano.lock().unwrap().recording = false;
+    sync_tempo().await;
+    assert_eq!(*commands.lock().unwrap(), [66]);
+    let after_default = setup.app.model().snapshot().recorder;
+    let metronome = after_default.piano.metronome().unwrap();
+    assert_eq!(metronome.beat, "4/4");
+    assert!(metronome.running);
+
+    let navigate = |direction| {
+        setup
+            .client
+            .post(setup.http("/lesson/navigation"))
+            .json(&json!({"direction": direction}))
+            .send()
+    };
+    navigate("next").await.unwrap().error_for_status().unwrap();
+    sync_tempo().await;
+    assert_eq!(*commands.lock().unwrap(), [66, 92]);
+
+    navigate("next").await.unwrap().error_for_status().unwrap();
+    sync_tempo().await;
+    assert_eq!(*commands.lock().unwrap(), [66, 92]);
+
+    navigate("previous")
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    setup
+        .client
+        .post(setup.http("/metronome"))
+        .json(&json!({"command":"tempo", "bpm":73}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    sync_tempo().await;
+    assert_eq!(*commands.lock().unwrap(), [66, 92, 73]);
+
+    setup.app.model().observe_recorder(Recorder {
+        piano: Piano::Disconnected,
+        ..Recorder::default()
+    });
+    sync_tempo().await;
+    assert_eq!(*commands.lock().unwrap(), [66, 92, 73, 92]);
+    fake.abort();
+}

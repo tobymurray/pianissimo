@@ -65,6 +65,22 @@ pub async fn apply(path: &Path, command: MetronomeCommand) -> Result<(), String>
     send(path, &command).await
 }
 
+/// Runs under the instrument lock so defaults and manual writes share one queue.
+pub async fn apply_exercise_tempo(app: &crate::state::App) {
+    let pending = app.model().take_exercise_tempo();
+    let Some(bpm) = pending else { return };
+    let result = apply(&app.daemon, MetronomeCommand::Tempo { bpm }).await;
+    if let Ok(observed) = observe(&app.daemon).await {
+        app.model().observe_recorder(observed);
+    }
+    if let Err(message) = result {
+        app.failed(
+            "metronome",
+            &format!("Could not set exercise tempo to {bpm} BPM: {message}"),
+        );
+    }
+}
+
 pub async fn capture(path: &Path, command: &CaptureCommand) -> Result<(), String> {
     let payload = serde_json::to_string(command).map_err(|error| error.to_string())?;
     send(path, &format!("capture {payload}")).await

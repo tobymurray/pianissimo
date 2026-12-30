@@ -78,6 +78,7 @@ fn connect(live: Live) {
                             selection,
                             practice,
                         } => {
+                            live.metronome_error.set(None);
                             live.selection.set(selection);
                             live.practice.set((practice, now()));
                         }
