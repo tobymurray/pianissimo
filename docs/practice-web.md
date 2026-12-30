@@ -69,8 +69,9 @@ repetition starts. Navigation preserves the current session and repetition
 counts and pauses active time. Finishing all exercises or choosing **End
 session** stops both clocks. Timers and repetition progress are held in memory.
 **Set metronome** applies the target meter before its BPM, because an FP-10
-meter change can convert the tempo unit. Open **Metronome settings** in the
-practice view for direct tempo entry, meter, volume, and presets.
+meter change can convert the tempo unit. The horizontal metronome strip
+keeps tempo, adjustments, and start/stop visible above the lesson. Open
+**Settings** in the strip for direct tempo entry, meter, volume, and presets.
 
 Exercises with `"recording": true` show a **Record** button beside the
 practice controls. **Stop recording** saves each non-empty take immediately.

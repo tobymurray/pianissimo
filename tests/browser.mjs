@@ -175,10 +175,16 @@ try {
     await page.getByRole("heading", { name: lesson.exercises[0].title, level: 1 }).waitFor();
     assert.equal(await page.locator(".exercise h1 b").count(), 0);
     assert.equal(await page.getByRole("heading", { name: "Practice", exact: true }).count(), 0);
-    const settings = page.locator(".metronome-settings summary");
+    const settings = page.getByRole("button", { name: "Metronome settings", exact: true });
+    const toolbar = page.locator(".metronome.compact .tempo-controls");
+    const panel = page.locator(".practice-workspace");
+    assert.ok((await toolbar.boundingBox()).height <= 60);
+    assert.ok(Math.abs((await toolbar.boundingBox()).width - (await panel.boundingBox()).width) < 2);
+    assert.equal(await settings.getAttribute("aria-expanded"), "false");
     assert.equal(await page.getByLabel("Set tempo", { exact: true }).isVisible(), false);
     await settings.click();
     await page.getByLabel("Set tempo", { exact: true }).waitFor();
+    assert.equal(await settings.getAttribute("aria-expanded"), "true");
     await settings.click();
     assert.equal(await page.getByLabel("Set tempo", { exact: true }).isVisible(), false);
     await page.getByRole("spinbutton", { name: "Repetitions" }).fill("2");

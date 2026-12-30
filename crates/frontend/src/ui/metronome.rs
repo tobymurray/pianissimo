@@ -14,6 +14,7 @@ pub fn Metronome(live: Live, pending: RwSignal<bool>, compact: bool) -> impl Int
     let tempo = NodeRef::<html::Input>::new();
     let meter = NodeRef::<html::Select>::new();
     let volume = NodeRef::<html::Select>::new();
+    let settings_open = RwSignal::new(false);
     let state = Memo::new(move |_| {
         live.recorder
             .with(|recorder| recorder.piano.metronome().cloned())
@@ -95,15 +96,23 @@ pub fn Metronome(live: Live, pending: RwSignal<bool>, compact: bool) -> impl Int
     view! {
         <section class:compact=compact class="metronome panel" aria-label="FP-10 metronome"
             aria-busy=move || pending.get().to_string()>
-            {compact.then(|| view! { <h2>"Metronome"</h2> })}
             <div class="tempo-controls">
                 <div class="tempo-readout">
                     <span class="bpm">{move || current_bpm().map_or("—".into(), |bpm| bpm.to_string())}</span>
                     <span class="tempo-unit">
                         "BPM"
-                        {move || state.with(|value| value.as_ref().map(|s| match s.tempo_unit.as_str() {
-                            "half" => " · half note", "eighth" => " · eighth note",
-                            "dotted-quarter" => " · dotted quarter", _ => " · quarter note",
+                        {move || state.with(|value| value.as_ref().map(|s| {
+                            let unit = match s.tempo_unit.as_str() {
+                                "half" => "half note",
+                                "eighth" => "eighth note",
+                                "dotted-quarter" => "dotted quarter",
+                                _ => "quarter note",
+                            };
+                            if compact && unit == "quarter note" {
+                                format!(" · {}", s.beat)
+                            } else {
+                                format!(" · {unit}")
+                            }
                         }))}
                     </span>
                 </div>
@@ -114,21 +123,34 @@ pub fn Metronome(live: Live, pending: RwSignal<bool>, compact: bool) -> impl Int
                     {adjust(5, "Increase tempo by five")}
                 </div>
                 <button class="primary play-button" class:playing=move || running() == Some(true)
+                    aria-label=move || if running() == Some(true) { "Stop metronome" } else { "Start metronome" }
                     disabled=disabled
                     on:click=move |_| {
                         if let Some(running) = running() {
                             send(live, pending, Command::Running { running: !running });
                         }
                     }>
-                    {move || if running() == Some(true) { "Stop metronome" } else { "Start metronome" }}
+                    {move || match (running() == Some(true), compact) {
+                        (true, true) => "Stop",
+                        (false, true) => "Start",
+                        (true, false) => "Stop metronome",
+                        (false, false) => "Start metronome",
+                    }}
                 </button>
+                {compact.then(|| view! {
+                    <button class="quiet-button metronome-settings-toggle" type="button"
+                        aria-label="Metronome settings" aria-controls="practice-metronome-settings"
+                        aria-expanded=move || settings_open.get().to_string()
+                        on:click=move |_| settings_open.update(|open| *open = !*open)>
+                        "Settings"
+                    </button>
+                })}
             </div>
             {if compact {
                 view! {
-                    <details class="metronome-settings">
-                        <summary>"Metronome settings"</summary>
+                    <div id="practice-metronome-settings" hidden=move || !settings_open.get()>
                         {settings()}
-                    </details>
+                    </div>
                 }.into_any()
             } else {
                 settings().into_any()

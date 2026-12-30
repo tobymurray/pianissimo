@@ -154,7 +154,6 @@ main {
 h1 { font-size: clamp(2.3rem, 5vw, 3.8rem); line-height: 1; margin: 0; }
 h2, p { margin: 0; }
 .panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); min-width: 0; }
-.practice-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(228px, 24%); gap: clamp(20px, 3vw, 44px); align-items: start; }
 .practice-workspace { min-width: 0; }
 .lesson-line { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: .4rem 1.2rem; margin-bottom: 12px; }
 .lesson-name { color: var(--muted); font-weight: 650; min-width: 0; overflow-wrap: anywhere; }
@@ -234,23 +233,31 @@ h2, p { margin: 0; }
 }
 .metronome.compact {
     display: block;
-    padding: 0 0 0 clamp(14px, 2vw, 26px);
+    max-width: none;
+    margin-bottom: clamp(16px, 2vw, 24px);
+    padding: 0 0 10px;
     background: transparent;
     border: 0;
-    border-inline-start: 1px solid var(--line);
+    border-bottom: 1px solid var(--line);
     border-radius: 0;
 }
-.metronome.compact h2 { color: var(--muted); font-size: 1rem; margin-bottom: 8px; }
-.metronome-settings { margin-top: 8px; }
-.metronome-settings summary {
-    cursor: pointer;
-    min-height: 48px;
-    padding: .7rem .4rem;
-    color: var(--muted);
-    font-weight: 650;
+.compact .tempo-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
 }
-.metronome-settings summary:hover { color: var(--text); }
-.metronome-settings summary:focus-visible { outline: 3px solid var(--focus); border-radius: 6px; }
+.compact .tempo-readout {
+    display: flex;
+    align-items: baseline;
+    gap: .45rem;
+    padding: 0;
+}
+.compact .tempo-controls button { min-height: 44px; }
+.compact .tempo-steps button { min-width: 44px; }
+.compact .play-button { min-width: 64px; padding-inline: .7rem; }
+.metronome-settings-toggle { padding-inline: .65rem; }
+.metronome-settings-toggle[aria-expanded="true"] { background: var(--accent-soft); color: var(--accent); }
 .tempo-controls, .meter-settings { display: grid; gap: 12px; min-width: 0; }
 .tempo-readout { display: grid; justify-items: center; padding-bottom: 8px; }
 .bpm {
@@ -262,12 +269,21 @@ h2, p { margin: 0; }
     padding-right: .075em;
     color: var(--accent);
 }
-.compact .bpm { font-size: clamp(3.6rem, 6vw, 5.5rem); }
+.compact .bpm { font-size: clamp(1.6rem, 3vw, 2.2rem); letter-spacing: -.045em; }
 .tempo-unit { color: var(--muted); font-weight: 650; white-space: nowrap; }
 .tempo-steps, .presets { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
 .tempo-steps button, .presets button { padding-inline: .2rem; }
 .metronome:not(.compact) .play-button { min-height: 62px; font-size: 1.28rem; }
-.compact .meter-settings { margin-top: 6px; }
+.compact .meter-settings {
+    grid-template-columns: minmax(160px, 1fr) minmax(174px, 1fr) minmax(184px, 1fr);
+    align-items: end;
+    max-width: 760px;
+    margin-top: 10px;
+}
+.compact .meter-settings :is(button, input, select) { min-height: 44px; }
+@media (max-width: 600px) {
+    .compact .meter-settings { grid-template-columns: minmax(0, 1fr); }
+}
 .meter-settings label { font-weight: 650; }
 .inline { display: flex; gap: 6px; margin-top: 4px; }
 .inline input { flex: 1 1 64px; min-width: 0; width: 100%; padding: .4rem .6rem; }
@@ -290,9 +306,6 @@ h2, p { margin: 0; }
 .downloads a { display: inline-flex; align-items: center; text-decoration: none; color: var(--accent); }
 
 @media (max-width: 870px) and (orientation: portrait), (max-width: 740px) {
-    .practice-layout { grid-template-columns: 1fr; gap: 14px; }
-    .metronome.compact { border-inline-start: 0; border-top: 1px solid var(--line); padding: 16px 0 0; }
-    .metronome.compact .tempo-controls { max-width: 420px; }
     .masthead-inner { grid-template-columns: 1fr 1fr; }
     .masthead nav { grid-row: 2; grid-column: 1 / -1; justify-content: center; }
 }

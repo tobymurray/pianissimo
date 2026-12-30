@@ -96,89 +96,87 @@ pub fn Practice(live: Live, metronome_pending: RwSignal<bool>) -> impl IntoView 
         )
     };
     view! {
-        <div class="practice-layout">
-            <div class="practice-workspace">
-                {move || {
-                    let selection = live.selection.get();
-                    let Some(lesson) = selection.lesson else {
-                        return view! {
-                            <section class="exercise">
-                                <h1>{move || if live.connected.get() { "No lesson loaded" } else { "Connecting…" }}</h1>
-                                <RecordButton capture />
-                            </section>
-                        }.into_any();
-                    };
-                    let index = selection.exercise_index;
-                    let count = lesson.exercises.len();
-                    let Some(exercise) = lesson.exercises.into_iter().nth(index) else {
-                        return ().into_any();
-                    };
-                    let tempo = exercise.tempo;
-                    let meter = exercise.meter.clone();
-                    let unsupported_meter = meter.as_deref().is_some_and(|meter| !METERS.contains(&meter));
-                    let has_target = !unsupported_meter && (tempo.is_some() || meter.is_some());
-                    let apply_target = move |_| {
-                        let command = match (tempo, meter.clone()) {
-                            (Some(bpm), Some(meter)) => MetronomeCommand::Target { bpm, meter },
-                            (Some(bpm), None) => MetronomeCommand::Tempo { bpm },
-                            (None, Some(meter)) => MetronomeCommand::Meter { meter },
-                            (None, None) => return,
-                        };
-                        metronome::send(live, metronome_pending, command);
-                    };
-                    view! {
-                        <section class="exercise">
-                            <header>
-                                <div class="lesson-line">
-                                    <span class="lesson-name">{lesson.title}</span>
-                                    <PracticeClocks live />
-                                </div>
-                                <div class="exercise-heading">
-                                    <h1>{exercise.title}</h1>
-                                    <div class="exercise-navigation" role="group" aria-label="Exercise navigation">
-                                        <button aria-label="Previous exercise"
-                                            disabled=move || practice_disabled() || index == 0
-                                            on:click=move |_| next("previous")>"←"</button>
-                                        <span class="exercise-position" aria-label=format!("Exercise {} of {count}", index + 1)>
-                                            {format!("{} / {count}", index + 1)}
-                                        </span>
-                                        <button aria-label="Next exercise"
-                                            disabled={move || practice_disabled() || index + 1 >= count}
-                                            on:click=move |_| next("next")>"→"</button>
-                                    </div>
-                                </div>
-                                {if tempo.is_some() || exercise.meter.is_some() {
-                                    view! {
-                                        <div class="exercise-target">
-                                            {tempo.map(|bpm| view! { <span><strong>{bpm}</strong>" BPM"</span> })}
-                                            {exercise.meter.map(|meter| view! { <span><strong>{meter}</strong>" meter"</span> })}
-                                            {unsupported_meter.then(|| view! { <span>"Meter unavailable on FP-10"</span> })}
-                                            {if has_target {
-                                                view! {
-                                                    <button class="quiet-button" disabled=move || !live.connected.get() || metronome_pending.get()
-                                                        || live.recorder.with(|r| r.piano.metronome().is_none())
-                                                        on:click=apply_target>"Set metronome"</button>
-                                                }.into_any()
-                                            } else {
-                                                ().into_any()
-                                            }}
-                                        </div>
-                                    }.into_any()
-                                } else {
-                                    ().into_any()
-                                }}
-                            </header>
-                            {(!lesson.instructions.is_empty()).then(|| view! { <p class="lesson-instructions">{lesson.instructions}</p> })}
-                            {(!exercise.instructions.is_empty()).then(|| view! { <p class="instructions">{exercise.instructions}</p> })}
-                            {exercise.content.map(exercise_content)}
-                            <SessionControls live pending error capture />
-                        </section>
-                    }.into_any()
-                }}
-                <TakeReview capture />
-                <div class="practice-feedback" role="status">{move || error.get()}</div>
-            </div>
+        <div class="practice-workspace">
             <metronome::Metronome live pending=metronome_pending compact=true />
+            {move || {
+                let selection = live.selection.get();
+                let Some(lesson) = selection.lesson else {
+                    return view! {
+                        <section class="exercise">
+                            <h1>{move || if live.connected.get() { "No lesson loaded" } else { "Connecting…" }}</h1>
+                            <RecordButton capture />
+                        </section>
+                    }.into_any();
+                };
+                let index = selection.exercise_index;
+                let count = lesson.exercises.len();
+                let Some(exercise) = lesson.exercises.into_iter().nth(index) else {
+                    return ().into_any();
+                };
+                let tempo = exercise.tempo;
+                let meter = exercise.meter.clone();
+                let unsupported_meter = meter.as_deref().is_some_and(|meter| !METERS.contains(&meter));
+                let has_target = !unsupported_meter && (tempo.is_some() || meter.is_some());
+                let apply_target = move |_| {
+                    let command = match (tempo, meter.clone()) {
+                        (Some(bpm), Some(meter)) => MetronomeCommand::Target { bpm, meter },
+                        (Some(bpm), None) => MetronomeCommand::Tempo { bpm },
+                        (None, Some(meter)) => MetronomeCommand::Meter { meter },
+                        (None, None) => return,
+                    };
+                    metronome::send(live, metronome_pending, command);
+                };
+                view! {
+                    <section class="exercise">
+                        <header>
+                            <div class="lesson-line">
+                                <span class="lesson-name">{lesson.title}</span>
+                                <PracticeClocks live />
+                            </div>
+                            <div class="exercise-heading">
+                                <h1>{exercise.title}</h1>
+                                <div class="exercise-navigation" role="group" aria-label="Exercise navigation">
+                                    <button aria-label="Previous exercise"
+                                        disabled=move || practice_disabled() || index == 0
+                                        on:click=move |_| next("previous")>"←"</button>
+                                    <span class="exercise-position" aria-label=format!("Exercise {} of {count}", index + 1)>
+                                        {format!("{} / {count}", index + 1)}
+                                    </span>
+                                    <button aria-label="Next exercise"
+                                        disabled={move || practice_disabled() || index + 1 >= count}
+                                        on:click=move |_| next("next")>"→"</button>
+                                </div>
+                            </div>
+                            {if tempo.is_some() || exercise.meter.is_some() {
+                                view! {
+                                    <div class="exercise-target">
+                                        {tempo.map(|bpm| view! { <span><strong>{bpm}</strong>" BPM"</span> })}
+                                        {exercise.meter.map(|meter| view! { <span><strong>{meter}</strong>" meter"</span> })}
+                                        {unsupported_meter.then(|| view! { <span>"Meter unavailable on FP-10"</span> })}
+                                        {if has_target {
+                                            view! {
+                                                <button class="quiet-button" disabled=move || !live.connected.get() || metronome_pending.get()
+                                                    || live.recorder.with(|r| r.piano.metronome().is_none())
+                                                    on:click=apply_target>"Set metronome"</button>
+                                            }.into_any()
+                                        } else {
+                                            ().into_any()
+                                        }}
+                                    </div>
+                                }.into_any()
+                            } else {
+                                ().into_any()
+                            }}
+                        </header>
+                        {(!lesson.instructions.is_empty()).then(|| view! { <p class="lesson-instructions">{lesson.instructions}</p> })}
+                        {(!exercise.instructions.is_empty()).then(|| view! { <p class="instructions">{exercise.instructions}</p> })}
+                        {exercise.content.map(exercise_content)}
+                        <SessionControls live pending error capture />
+                    </section>
+                }.into_any()
+            }}
+            <TakeReview capture />
+            <div class="practice-feedback" role="status">{move || error.get()}</div>
         </div>
     }
 }
