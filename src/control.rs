@@ -7,7 +7,8 @@ use std::path::PathBuf;
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use pianissimo_domain::{CaptureCommand, Recorder, METERS, TEMPO_MAX, TEMPO_MIN};
+use pianissimo_domain::{CaptureCommand, Recorder};
+use piano_sysex::fp10::{Meter, Tempo, Volume};
 use serde_json::{json, Value};
 
 use crate::exercise_capture;
@@ -134,23 +135,27 @@ fn parse(line: &str) -> Result<Command, String> {
             ),
             ["tempo", value] => Command::Tempo(
                 value
-                    .parse::<u16>()
+                    .parse()
                     .ok()
-                    .filter(|bpm| (TEMPO_MIN..=TEMPO_MAX).contains(bpm))
-                    .ok_or("tempo must be 10–500 BPM; the piano's range depends on the beat")?,
+                    .and_then(|bpm| Tempo::new(bpm).ok())
+                    .ok_or_else(|| format!("tempo must be {}–{} BPM", Tempo::MIN, Tempo::MAX))?,
             ),
             ["beat", value] => Command::Beat(
-                METERS
-                    .iter()
-                    .position(|beat| beat == value)
-                    .ok_or_else(|| format!("unsupported beat; use {}", METERS.join(", ")))?
-                    as u8,
+                value
+                    .split_once('/')
+                    .and_then(|(numerator, denominator)| {
+                        let meter =
+                            Meter::new(numerator.parse().ok()?, denominator.parse().ok()?).ok()?;
+                        let (n, d) = meter.signature();
+                        (format!("{n}/{d}") == *value).then_some(meter)
+                    })
+                    .ok_or("unsupported FP-10 beat; expected a supported meter in N/D form")?,
             ),
             ["volume", value] => Command::Volume(
                 value
-                    .parse::<u8>()
+                    .parse()
                     .ok()
-                    .filter(|value| (1..=10).contains(value))
+                    .and_then(|level| Volume::new(level).ok())
                     .ok_or("volume must be 1–10")?,
             ),
             _ => return Err(
@@ -296,9 +301,20 @@ mod tests {
     fn parses_relative_tempo_and_checks_arguments() {
         assert_eq!(parse("tempo +5").unwrap(), Command::AdjustTempo(5));
         assert_eq!(parse("tempo -5").unwrap(), Command::AdjustTempo(-5));
-        assert_eq!(parse("tempo 85").unwrap(), Command::Tempo(85));
-        assert_eq!(parse("beat 4/4").unwrap(), Command::Beat(4));
+        assert_eq!(
+            parse("tempo 85").unwrap(),
+            Command::Tempo(Tempo::new(85).unwrap())
+        );
+        assert_eq!(
+            parse("beat 4/4").unwrap(),
+            Command::Beat(Meter::new(4, 4).unwrap())
+        );
         assert!(parse("beat 11/20").is_err());
+        assert!(parse("beat 04/4").is_err());
+        assert!(parse("tempo 10").is_ok());
+        assert!(parse("tempo 500").is_ok());
+        assert!(parse("tempo 9").is_err());
+        assert!(parse("tempo 501").is_err());
         assert!(parse("volume 0").is_err());
         assert!(parse("start now").is_err());
     }

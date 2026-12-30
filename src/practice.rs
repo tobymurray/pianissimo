@@ -1,10 +1,12 @@
 use std::time::Instant;
 
 use jiff::Timestamp;
-use pianissimo::roland::State;
 use serde_json::{json, Value};
 
-use crate::{metronome::state_json, recording::Take};
+use crate::{
+    metronome::{state_json, State},
+    recording::Take,
+};
 
 #[derive(Default)]
 pub struct Practice {

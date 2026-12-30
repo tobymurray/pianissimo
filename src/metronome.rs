@@ -3,11 +3,13 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use pianissimo::roland::State;
-use pianissimo_domain::{Metronome, Piano as PianoStatus, METERS};
-use piano_sysex::fp10::{self, Fp10, Meter, NoteUnit, Tempo, Volume};
-use piano_sysex::protocol::{self, Codec, Identity, Message, Request as Rq1};
-use serde_json::{json, Value};
+use pianissimo_domain::{Metronome, Piano as PianoStatus};
+use piano_sysex::fp10::{
+    self, Fp10, Meter, NoteUnit, Playback, Read, RunningAction, RunningChange, Settings, Tempo,
+    Volume, Write,
+};
+use piano_sysex::protocol::{identity_request, Identity, Message};
+use serde_json::Value;
 
 use crate::{control::Observed, midi::SysEx, practice::Practice};
 
@@ -19,10 +21,10 @@ pub enum Command {
     Status,
     Running(bool),
     Toggle,
-    Tempo(u16),
+    Tempo(Tempo),
     AdjustTempo(i16),
-    Beat(u8),
-    Volume(u8),
+    Beat(Meter),
+    Volume(Volume),
 }
 
 pub type Reply = Result<State, String>;
@@ -32,37 +34,83 @@ pub struct Request {
     pub deadline: Instant,
 }
 
-pub fn state_json(state: State) -> Value {
-    json!({
-        "running": state.running,
-        "bpm": state.bpm,
-        "tempo_unit": state.tempo_unit,
-        "beat": state.beat,
-        "volume": state.volume,
-        "accented": state.accented,
-    })
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct State {
+    pub running: bool,
+    pub bpm: u16,
+    pub tempo_unit: NoteUnit,
+    pub beat: Meter,
+    pub volume: Volume,
+    pub accented: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+impl State {
+    fn from_snapshots(playback: Playback, settings: Settings) -> Result<Self, String> {
+        // The reads can straddle a panel change, so discard mixed snapshots.
+        if playback.meter != settings.meter {
+            return Err("piano returned inconsistent metronome values".into());
+        }
+        Ok(Self {
+            running: playback.running,
+            bpm: playback.bpm,
+            tempo_unit: playback.unit,
+            beat: playback.meter,
+            volume: settings.volume,
+            accented: settings.accent,
+        })
+    }
+    fn snapshot(self) -> Metronome {
+        let tempo_unit = match self.tempo_unit {
+            NoteUnit::Half => "half",
+            NoteUnit::DottedQuarter => "dotted-quarter",
+            NoteUnit::Quarter => "quarter",
+            NoteUnit::Eighth => "eighth",
+            _ => "unknown",
+        };
+        let (numerator, denominator) = self.beat.signature();
+        Metronome {
+            running: self.running,
+            bpm: self.bpm,
+            tempo_unit: tempo_unit.into(),
+            beat: format!("{numerator}/{denominator}"),
+            volume: self.volume.level(),
+            accented: self.accented,
+        }
+    }
+}
+
+pub fn state_json(state: State) -> Value {
+    serde_json::to_value(state.snapshot()).expect("metronome state is serializable")
+}
+
+#[derive(Clone, Copy, Debug)]
 enum Change {
-    Running(bool),
-    Tempo(u16),
-    Beat(u8),
-    Volume(u8),
+    Running(RunningChange),
+    Tempo(Tempo),
+    Beat(Meter),
+    Volume(Volume),
 }
 
 impl Command {
     fn plan(self, state: State) -> Result<Option<Change>, String> {
         let change = match self {
-            Self::Status => return Ok(None),
-            Self::Running(value) => Change::Running(value),
-            Self::Toggle => Change::Running(!state.running),
+            Self::Status | Self::AdjustTempo(0) => return Ok(None),
+            Self::Running(true) => Change::Running(RunningAction::Start.plan(state.running)),
+            Self::Running(false) => Change::Running(RunningAction::Stop.plan(state.running)),
+            Self::Toggle => Change::Running(RunningAction::Toggle.plan(state.running)),
             Self::AdjustTempo(delta) => {
                 let bpm = i32::from(state.bpm) + i32::from(delta);
-                if !(i32::from(Tempo::MIN)..=i32::from(Tempo::MAX)).contains(&bpm) {
-                    return Err("relative tempo is outside 10–500 BPM".into());
-                }
-                Change::Tempo(bpm as u16)
+                let tempo = u16::try_from(bpm)
+                    .ok()
+                    .and_then(|value| Tempo::new(value).ok())
+                    .ok_or_else(|| {
+                        format!(
+                            "relative tempo is outside {}–{} BPM",
+                            Tempo::MIN,
+                            Tempo::MAX
+                        )
+                    })?;
+                Change::Tempo(tempo)
             }
             Self::Tempo(value) => Change::Tempo(value),
             Self::Beat(value) => Change::Beat(value),
@@ -75,127 +123,98 @@ impl Command {
 impl Change {
     fn matches(self, state: State) -> bool {
         match self {
-            Self::Running(value) => state.running == value,
-            Self::Tempo(value) => state.bpm == value,
-            Self::Beat(index) => state.beat == METERS[usize::from(index)],
+            Self::Running(change) => change.verify(state.running).is_ok(),
+            Self::Tempo(value) => state.bpm == value.bpm(),
+            Self::Beat(value) => state.beat == value,
             Self::Volume(value) => state.volume == value,
         }
     }
 
-    fn write(self) -> Result<fp10::Write, String> {
+    fn write(self) -> Option<Write> {
         match self {
-            Self::Running(_) => Ok(fp10::toggle()),
-            Self::Tempo(bpm) => Tempo::new(bpm).map(fp10::set_tempo),
-            Self::Beat(index) => {
-                let (numerator, denominator) = meter_pair(METERS[usize::from(index)]);
-                Meter::new(numerator, denominator).map(fp10::set_meter)
-            }
-            Self::Volume(level) => Volume::new(level).map(fp10::set_volume),
+            Self::Running(change) => change.command(),
+            Self::Tempo(value) => Some(fp10::set_tempo(value)),
+            Self::Beat(value) => Some(fp10::set_meter(value)),
+            Self::Volume(value) => Some(fp10::set_volume(value)),
         }
-        .map_err(|error| error.to_string())
     }
-}
-
-fn meter_pair(meter: &str) -> (u8, u8) {
-    let (n, d) = meter.split_once('/').unwrap();
-    (n.parse().unwrap(), d.parse().unwrap())
 }
 
 struct Piano {
     midi: SysEx,
-    profile: Option<Fp10>,
+    instrument: Option<Fp10>,
     unsupported: bool,
     practice: Arc<Mutex<Practice>>,
     observed: Observed,
 }
 
 impl Piano {
-    fn profile(&mut self) -> Result<Fp10, String> {
-        if let Some(profile) = self.profile {
-            return Ok(profile);
+    fn identify(&mut self) -> Result<Fp10, String> {
+        if let Some(piano) = self.instrument {
+            return Ok(piano);
         }
-        let identity_request = protocol::identity_request(fp10::DEFAULT_DEVICE_ID)
-            .map_err(|error| error.to_string())?;
+        let frame = identity_request(fp10::DEFAULT_DEVICE_ID).map_err(|error| error.to_string())?;
         let identity = self
             .midi
-            .exchange(&identity_request, |bytes| Identity::decode(bytes).ok())?;
+            .exchange(&frame, |bytes| Identity::decode(bytes).ok())?;
         let (codec, request) = fp10::setup_query(identity).map_err(|error| {
             self.unsupported = true;
             error.to_string()
         })?;
-        let identification = self.exchange(codec, request, |bytes, _| {
-            Ok(Fp10::identify(identity, bytes))
+        let mut buffer = [0; 32];
+        let frame = codec
+            .encode(Message::Request(request), &mut buffer)
+            .map_err(|error| error.to_string())?;
+        let identified = self.midi.exchange(frame, |bytes| {
+            let Ok(Message::Data(data)) = codec.decode(bytes) else {
+                return None;
+            };
+            request
+                .matches(data)
+                .then(|| Fp10::identify(identity, bytes))
         })?;
-        let profile = identification.map_err(|error| {
+        let piano = identified.map_err(|error| {
             self.unsupported = true;
             error.to_string()
         })?;
-        self.profile = Some(profile);
-        Ok(profile)
+        self.instrument = Some(piano);
+        Ok(piano)
     }
 
-    fn exchange<T>(
-        &self,
-        codec: Codec<'_, 4>,
-        request: Rq1<4>,
-        decode: impl Fn(&[u8], protocol::Data<'_, 4>) -> Result<T, piano_sysex::Error>,
-    ) -> Result<T, String> {
-        let mut frame = [0; 64];
-        let bytes = codec
-            .encode(Message::Request(request), &mut frame)
+    fn read<T>(&self, piano: Fp10, read: Read<T>) -> Result<T, String> {
+        let codec = piano.codec();
+        let request = read.request();
+        let mut buffer = [0; 32];
+        let frame = codec
+            .encode(Message::Request(request), &mut buffer)
             .map_err(|error| error.to_string())?;
         self.midi
-            .exchange(bytes, |bytes| {
-                let Message::Data(data) = codec.decode(bytes).ok()? else {
+            .exchange(frame, |bytes| {
+                let Ok(Message::Data(data)) = codec.decode(bytes) else {
                     return None;
                 };
-                request.matches(data).then(|| decode(bytes, data))
-            })?
-            .map_err(|error| error.to_string())
+                read.response(data).transpose()
+            })
+            .and_then(|response| response.map_err(|error| error.to_string()))
+            .map_err(|error| format!("reading {:02x?}: {error}", request.address().bytes()))
     }
 
-    fn read<T>(&self, profile: Fp10, read: fp10::Read<T>) -> Result<T, String> {
-        self.exchange(profile.codec(), read.request(), |_, data| {
-            read.response(data)?.ok_or(piano_sysex::Error::Unrelated)
-        })
-    }
-
-    fn send(&self, profile: Fp10, write: fp10::Write) -> Result<(), String> {
-        let mut frame = [0; 64];
-        let bytes = profile
+    fn write(&self, piano: Fp10, write: Write) -> Result<(), String> {
+        let mut buffer = [0; 32];
+        let frame = piano
             .codec()
-            .encode(write.message(), &mut frame)
+            .encode(write.message(), &mut buffer)
             .map_err(|error| error.to_string())?;
-        self.midi.send(bytes)
+        self.midi.send(frame)
     }
 
     fn read_state(&mut self) -> Reply {
-        let result: Reply = (|| {
+        let result = (|| {
             self.unsupported = false;
-            let profile = self.profile()?;
-            let playback = self.read(profile, fp10::read_playback())?;
-            let settings = self.read(profile, fp10::read_settings())?;
-            if playback.meter != settings.meter {
-                return Err("Meter changed between instrument reads.".into());
-            }
-            let tempo_unit = match playback.unit {
-                NoteUnit::Half => "half",
-                NoteUnit::DottedQuarter => "dotted-quarter",
-                NoteUnit::Quarter => "quarter",
-                NoteUnit::Eighth => "eighth",
-                _ => return Err("Unrecognized tempo note unit.".into()),
-            };
-            Ok(State {
-                bpm: playback.bpm,
-                running: playback.running,
-                beat: METERS
-                    .into_iter()
-                    .find(|meter| meter_pair(meter) == playback.meter.signature())
-                    .ok_or("Unrecognized meter.")?,
-                tempo_unit,
-                volume: settings.volume.level(),
-                accented: settings.accent,
-            })
+            let piano = self.identify()?;
+            let playback = self.read(piano, fp10::read_playback())?;
+            let settings = self.read(piano, fp10::read_settings())?;
+            State::from_snapshots(playback, settings)
         })();
         self.practice
             .lock()
@@ -203,14 +222,7 @@ impl Piano {
             .observe(result.as_ref().ok().copied());
         self.observed.lock().unwrap().piano = match &result {
             Ok(state) => PianoStatus::Ready {
-                metronome: Metronome {
-                    bpm: state.bpm,
-                    tempo_unit: state.tempo_unit.into(),
-                    beat: state.beat.into(),
-                    volume: state.volume,
-                    running: state.running,
-                    accented: state.accented,
-                },
+                metronome: state.snapshot(),
             },
             Err(reason) if self.unsupported => PianoStatus::Unsupported {
                 reason: reason.clone(),
@@ -230,10 +242,10 @@ impl Piano {
 
         // Closing the remote gate makes this FP-10 re-convert the native
         // tempo and can lose precision. Leave it open until the piano resets.
-        let profile = self.profile()?;
-        if !self.read(profile, fp10::read_remote())? {
-            self.send(profile, fp10::set_remote(true))?;
-            if !self.read(profile, fp10::read_remote())? {
+        let piano = self.identify()?;
+        if !self.read(piano, fp10::read_remote())? {
+            self.write(piano, fp10::set_remote(true))?;
+            if !self.read(piano, fp10::read_remote())? {
                 return Err("piano did not enable remote control".into());
             }
         }
@@ -244,7 +256,10 @@ impl Piano {
         let Some(change) = command.plan(before)? else {
             return Ok(before);
         };
-        self.send(profile, change.write()?)?;
+        let Some(write) = change.write() else {
+            return Ok(before);
+        };
+        self.write(piano, write)?;
         // Never re-send a toggle after a timeout. Only re-read the state.
         let first = self.read_state();
         let observed = match first {
@@ -288,7 +303,7 @@ pub fn run(
     }
     let mut piano = Piano {
         midi,
-        profile: None,
+        instrument: None,
         unsupported: false,
         practice,
         observed,
@@ -342,39 +357,70 @@ pub fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn pairs_snapshots_and_preserves_the_state_json_schema() {
+        let playback = Playback {
+            running: true,
+            bpm: 44,
+            unit: NoteUnit::DottedQuarter,
+            meter: Meter::new(12, 8).unwrap(),
+        };
+        let settings = Settings {
+            meter: playback.meter,
+            volume: Volume::new(5).unwrap(),
+            accent: false,
+        };
+        assert_eq!(
+            state_json(State::from_snapshots(playback, settings).unwrap()),
+            json!({
+                "running": true,
+                "bpm": 44,
+                "tempo_unit": "dotted-quarter",
+                "beat": "12/8",
+                "volume": 5,
+                "accented": false
+            })
+        );
+        let settings = Settings {
+            meter: Meter::new(4, 4).unwrap(),
+            ..settings
+        };
+        assert!(State::from_snapshots(playback, settings).is_err());
+    }
 
     #[test]
     fn planning_uses_fresh_state_and_avoids_redundant_writes() {
         let state = State {
             running: true,
             bpm: 85,
-            tempo_unit: "quarter",
-            beat: "4/4",
-            volume: 5,
+            tempo_unit: NoteUnit::Quarter,
+            beat: Meter::new(4, 4).unwrap(),
+            volume: Volume::new(5).unwrap(),
             accented: false,
         };
         for command in [
             Command::Status,
             Command::Running(true),
-            Command::Tempo(85),
+            Command::Tempo(Tempo::new(85).unwrap()),
             Command::AdjustTempo(0),
-            Command::Beat(4),
-            Command::Volume(5),
+            Command::Beat(state.beat),
+            Command::Volume(state.volume),
         ] {
-            assert_eq!(command.plan(state).unwrap(), None);
+            assert!(command.plan(state).unwrap().is_none());
         }
-        assert_eq!(
-            Command::Toggle.plan(state).unwrap(),
-            Some(Change::Running(false))
-        );
-        assert_eq!(
-            Command::AdjustTempo(5).plan(state).unwrap(),
-            Some(Change::Tempo(90))
-        );
-        assert_eq!(
-            Command::AdjustTempo(-5).plan(state).unwrap(),
-            Some(Change::Tempo(80))
-        );
+        let toggle = Command::Toggle.plan(state).unwrap().unwrap();
+        assert!(toggle.write().is_some());
+        assert!(toggle.matches(State {
+            running: false,
+            ..state
+        }));
+        for (delta, bpm) in [(5, 90), (-5, 80)] {
+            let change = Command::AdjustTempo(delta).plan(state).unwrap().unwrap();
+            assert!(change.matches(State { bpm, ..state }));
+        }
         assert!(Command::AdjustTempo(-86).plan(state).is_err());
+        assert!(Command::AdjustTempo(416).plan(state).is_err());
     }
 }
