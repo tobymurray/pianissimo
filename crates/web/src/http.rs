@@ -1,0 +1,392 @@
+use std::{
+    net::{IpAddr, Ipv4Addr, SocketAddr},
+    path::Path,
+    time::{Duration, Instant},
+};
+
+use axum::{
+    body::Body,
+    extract::{
+        ws::{Message, WebSocket},
+        ConnectInfo, DefaultBodyLimit, Path as Param, Request, State, WebSocketUpgrade,
+    },
+    http::{header, uri::Authority, HeaderMap, HeaderValue, StatusCode},
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+    Json, Router,
+};
+use pianissimo_domain::{
+    ApiError, EventFrame, Lesson, LessonSelection, MetronomeCommand, PracticeAction, API,
+    LESSON_LIMIT,
+};
+use serde::Deserialize;
+use tokio::{
+    sync::broadcast,
+    time::{interval, timeout},
+};
+use tower_http::services::fs::ServeFileSystemResponseBody;
+use tower_http::{
+    services::{ServeDir, ServeFile},
+    set_header::SetResponseHeaderLayer,
+};
+
+use crate::{instrument, recordings, state::App};
+
+type Result<T> = std::result::Result<T, Failure>;
+
+pub struct Failure(StatusCode, String);
+
+impl IntoResponse for Failure {
+    fn into_response(self) -> Response {
+        (self.0, Json(ApiError { message: self.1 })).into_response()
+    }
+}
+
+fn invalid(message: impl Into<String>) -> Failure {
+    Failure(StatusCode::UNPROCESSABLE_ENTITY, message.into())
+}
+
+fn not_found() -> Failure {
+    Failure(StatusCode::NOT_FOUND, "Recording not found.".into())
+}
+
+fn internal(error: impl std::fmt::Display) -> Failure {
+    eprintln!("pianissimo-web: {error}");
+    Failure(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "The web service could not access its local files.".into(),
+    )
+}
+
+type CheckedJson<T> = std::result::Result<Json<T>, axum::extract::rejection::JsonRejection>;
+
+fn parse<T>(body: CheckedJson<T>) -> Result<T> {
+    body.map(|Json(value)| value)
+        .map_err(|error| Failure(error.status(), error.body_text()))
+}
+
+#[derive(Clone)]
+pub struct Access {
+    pub bind: Ipv4Addr,
+    pub prefix: u8,
+    pub hostname: Option<String>,
+}
+
+pub fn router(app: App, assets: &Path, access: Access) -> Router {
+    let api = Router::new()
+        .route("/state", get(snapshot))
+        .route("/events", get(events))
+        .route("/metronome", post(metronome))
+        .route(
+            "/lesson",
+            get(lesson_status).put(load_lesson).delete(clear_lesson),
+        )
+        .route("/lesson/navigation", post(navigate))
+        .route("/practice", get(practice_status).post(practice))
+        .route("/recordings", get(list_recordings))
+        .route("/recordings/{id}/{kind}", get(download_recording))
+        .fallback(|| async { StatusCode::NOT_FOUND })
+        .layer(DefaultBodyLimit::max(LESSON_LIMIT))
+        .layer(SetResponseHeaderLayer::overriding(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("no-store"),
+        ))
+        .with_state(app);
+    Router::new()
+        .nest(API, api)
+        .fallback_service(ServeDir::new(assets))
+        .layer(SetResponseHeaderLayer::overriding(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static("default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"),
+        ))
+        .layer(SetResponseHeaderLayer::overriding(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff")))
+        .layer(middleware::from_fn_with_state(access, authorize))
+}
+
+async fn authorize(State(access): State<Access>, request: Request, next: Next) -> Response {
+    if let Some(peer) = request.extensions().get::<ConnectInfo<SocketAddr>>() {
+        let allowed_peer = match peer.ip() {
+            IpAddr::V4(ip) => {
+                let mask = u32::MAX << (32 - access.prefix);
+                ip.is_loopback() || (u32::from(ip) & mask == u32::from(access.bind) & mask)
+            }
+            _ => false,
+        };
+        if !allowed_peer {
+            return StatusCode::FORBIDDEN.into_response();
+        }
+    }
+    let headers = request.headers();
+    let host = headers
+        .get(header::HOST)
+        .and_then(|host| host.to_str().ok())
+        .and_then(|host| host.parse::<Authority>().ok());
+    let valid_host = host.as_ref().is_some_and(|authority| {
+        let host = authority.host();
+        matches!(host, "localhost" | "127.0.0.1")
+            || host.parse::<Ipv4Addr>().is_ok_and(|ip| ip == access.bind)
+            || access
+                .hostname
+                .as_ref()
+                .is_some_and(|name| host.eq_ignore_ascii_case(name))
+    });
+    let api_request = request.uri().path().starts_with(API);
+    if !valid_host || (api_request && !same_origin(headers, host.as_ref().unwrap())) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    next.run(request).await
+}
+
+fn same_origin(headers: &HeaderMap, host: &Authority) -> bool {
+    if headers
+        .get("sec-fetch-site")
+        .is_some_and(|site| site == "cross-site" || site == "same-site")
+    {
+        return false;
+    }
+    headers.get(header::ORIGIN).is_none_or(|origin| {
+        origin
+            .to_str()
+            .ok()
+            .and_then(|origin| origin.strip_prefix("http://"))
+            .and_then(|origin| origin.parse::<Authority>().ok())
+            .is_some_and(|origin| {
+                origin.host().eq_ignore_ascii_case(host.host())
+                    && origin.port_u16().unwrap_or(80) == host.port_u16().unwrap_or(80)
+            })
+    })
+}
+
+async fn snapshot(State(app): State<App>) -> Json<pianissimo_domain::Snapshot> {
+    Json(app.model().snapshot())
+}
+
+async fn events(State(app): State<App>, upgrade: WebSocketUpgrade) -> impl IntoResponse {
+    upgrade
+        .max_message_size(1024)
+        .max_frame_size(1024)
+        .on_upgrade(move |socket| websocket(app, socket))
+}
+
+async fn send_event(socket: &mut WebSocket, frame: &EventFrame) -> bool {
+    let Ok(text) = serde_json::to_string(frame) else {
+        return false;
+    };
+    timeout(
+        Duration::from_secs(5),
+        socket.send(Message::Text(text.into())),
+    )
+    .await
+    .is_ok_and(|result| result.is_ok())
+}
+
+async fn websocket(app: App, mut socket: WebSocket) {
+    let (first, mut receiver) = app.model().subscribe();
+    if !send_event(&mut socket, &first).await {
+        return;
+    }
+    let mut heartbeat = interval(Duration::from_secs(10));
+    heartbeat.tick().await;
+    let mut last_pong = Instant::now();
+    let mut revision = first.revision;
+    loop {
+        tokio::select! {
+            update = receiver.recv() => {
+                let frame = match update {
+                    Ok(frame) => frame,
+                    Err(broadcast::error::RecvError::Lagged(_)) => {
+                        let (snapshot, new_receiver) = app.model().subscribe();
+                        receiver = new_receiver;
+                        snapshot
+                    }
+                    Err(broadcast::error::RecvError::Closed) => break,
+                };
+                revision = frame.revision;
+                if !send_event(&mut socket, &frame).await { break; }
+            }
+            message = socket.recv() => {
+                match message {
+                    Some(Ok(Message::Pong(_))) => last_pong = Instant::now(),
+                    Some(Ok(Message::Ping(_))) => {}
+                    _ => break,
+                }
+            }
+            _ = heartbeat.tick() => {
+                if last_pong.elapsed() >= Duration::from_secs(35) { break; }
+                if !send_event(&mut socket, &EventFrame { revision, event: pianissimo_domain::Event::Heartbeat }).await {
+                    break;
+                }
+                if !timeout(Duration::from_secs(5), socket.send(Message::Ping(Default::default())))
+                    .await.is_ok_and(|result| result.is_ok()) { break; }
+            }
+        }
+    }
+}
+
+async fn metronome(
+    State(app): State<App>,
+    body: CheckedJson<MetronomeCommand>,
+) -> Result<StatusCode> {
+    let command = parse(body)?;
+    command.validate().map_err(invalid)?;
+    let _command = app.command_lock.try_lock().map_err(|_| {
+        Failure(
+            StatusCode::CONFLICT,
+            "A metronome command is already in progress.".into(),
+        )
+    })?;
+    let _instrument = app.instrument_lock.lock().await;
+    if let Err(message) = instrument::apply(&app.daemon, command).await {
+        let observed = instrument::observe(&app.daemon).await.unwrap_or_default();
+        app.model().observe_recorder(observed);
+        app.failed("metronome", &message);
+        return Err(Failure(StatusCode::SERVICE_UNAVAILABLE, message));
+    }
+    if let Ok(observed) = instrument::observe(&app.daemon).await {
+        app.model().observe_recorder(observed);
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn lesson_status(State(app): State<App>) -> Json<LessonSelection> {
+    Json(app.model().selection.clone())
+}
+
+async fn load_lesson(
+    State(app): State<App>,
+    body: CheckedJson<Lesson>,
+) -> Result<Json<LessonSelection>> {
+    let lesson = parse(body)?;
+    lesson.validate().map_err(invalid)?;
+    set_selection(
+        app,
+        LessonSelection {
+            lesson: Some(lesson),
+            exercise_index: 0,
+        },
+    )
+    .await
+}
+
+async fn clear_lesson(State(app): State<App>) -> Result<Json<LessonSelection>> {
+    set_selection(app, LessonSelection::default()).await
+}
+
+async fn set_selection(app: App, selection: LessonSelection) -> Result<Json<LessonSelection>> {
+    tokio::task::spawn_blocking(move || {
+        app.model()
+            .select(selection.clone(), true)
+            .map_err(internal)?;
+        Ok(Json(selection))
+    })
+    .await
+    .map_err(internal)?
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Navigation {
+    direction: Direction,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Direction {
+    Next,
+    Previous,
+}
+
+async fn navigate(
+    State(app): State<App>,
+    body: CheckedJson<Navigation>,
+) -> Result<Json<LessonSelection>> {
+    let Navigation { direction } = parse(body)?;
+    tokio::task::spawn_blocking(move || {
+        let mut model = app.model();
+        let mut selection = model.selection.clone();
+        let lesson = selection
+            .lesson
+            .as_ref()
+            .ok_or_else(|| invalid("No lesson is loaded."))?;
+        selection.exercise_index = match direction {
+            Direction::Next => selection
+                .exercise_index
+                .checked_add(1)
+                .filter(|i| *i < lesson.exercises.len()),
+            Direction::Previous => selection.exercise_index.checked_sub(1),
+        }
+        .ok_or_else(|| invalid("There is no exercise in that direction."))?;
+        model.select(selection.clone(), false).map_err(internal)?;
+        Ok(Json(selection))
+    })
+    .await
+    .map_err(internal)?
+}
+
+async fn practice_status(State(app): State<App>) -> Json<pianissimo_domain::PracticeState> {
+    Json(app.model().practice.snapshot(Instant::now()))
+}
+
+async fn practice(
+    State(app): State<App>,
+    body: CheckedJson<PracticeAction>,
+) -> Result<Json<pianissimo_domain::PracticeState>> {
+    let action = parse(body)?;
+    let mut model = app.model();
+    let now = Instant::now();
+    if let Err(message) = model.practice.apply(action, now) {
+        model.publish(pianissimo_domain::Event::OperationFailed {
+            operation: "practice".into(),
+            message: message.clone(),
+        });
+        return Err(invalid(message));
+    }
+    let snapshot = model.practice.snapshot(now);
+    model.publish(pianissimo_domain::Event::Practice(snapshot.clone()));
+    Ok(Json(snapshot))
+}
+
+async fn list_recordings(
+    State(app): State<App>,
+) -> Result<Json<Vec<pianissimo_domain::Recording>>> {
+    let takes = tokio::task::spawn_blocking(move || recordings::list(&app.recordings))
+        .await
+        .map_err(internal)?
+        .map_err(internal)?;
+    Ok(Json(takes))
+}
+
+async fn download_recording(
+    State(app): State<App>,
+    Param((id, kind)): Param<(String, String)>,
+    request: Request<Body>,
+) -> Result<axum::http::Response<ServeFileSystemResponseBody>> {
+    let (extension, mime) = match kind.as_str() {
+        "midi" => ("mid", "audio/midi"),
+        "metadata" => ("json", "application/json"),
+        _ => return Err(not_found()),
+    };
+    let filename = format!("{id}.{extension}");
+    let path = tokio::task::spawn_blocking(move || {
+        recordings::download_path(&app.recordings, &id, extension == "json")
+    })
+    .await
+    .map_err(internal)?
+    .ok_or_else(not_found)?;
+    let mut response = ServeFile::new(path)
+        .try_call(request)
+        .await
+        .map_err(internal)?;
+    if response.status().is_success() {
+        response.headers_mut().insert(
+            header::CONTENT_DISPOSITION,
+            HeaderValue::from_str(&format!("attachment; filename=\"{filename}\""))
+                .map_err(internal)?,
+        );
+        response
+            .headers_mut()
+            .insert(header::CONTENT_TYPE, HeaderValue::from_static(mime));
+    }
+    Ok(response)
+}

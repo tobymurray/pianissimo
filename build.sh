@@ -12,4 +12,14 @@ export PKG_CONFIG_ALLOW_CROSS=1
 export PKG_CONFIG_PATH="$HERE/sysroot/lib/pkgconfig"
 # Deliberately leave PKG_CONFIG_SYSROOT_DIR unset: our alsa.pc uses absolute paths.
 
-exec cargo build --release "$@"
+cd "$HERE"
+if (($#)); then
+    exec cargo build --locked --release "$@"
+fi
+
+cargo build --locked --release -p pianissimo -p pianissimo-web
+(
+    cd crates/frontend
+    # Trunk 0.21 expects a boolean for NO_COLOR. Let it auto-detect the terminal.
+    env -u NO_COLOR trunk build --release --locked
+)

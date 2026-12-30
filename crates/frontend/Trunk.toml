@@ -1,0 +1,9 @@
+[build]
+dist = "../../target/pianissimo-web"
+locked = true
+cargo_profile = "web-release"
+
+[[hooks]]
+stage = "post_build"
+command = "python3"
+command_arguments = ["externalize-bootstrap.py"]

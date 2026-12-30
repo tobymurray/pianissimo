@@ -1,0 +1,19 @@
+[package]
+name = "pianissimo-web"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+axum = { version = "0.8", features = ["ws"] }
+pianissimo-domain = { path = "../domain" }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "sync", "time", "net", "io-util", "fs"] }
+tower-http = { version = "0.6", features = ["fs", "set-header"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+midly = "0.5"
+
+[dev-dependencies]
+tokio-tungstenite = "0.29"
+futures-util = "0.3"
+reqwest = { version = "0.13", default-features = false, features = ["json"] }

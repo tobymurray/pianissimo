@@ -1,0 +1,193 @@
+// Run against an isolated web service. This replaces its current lesson.
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { pathToFileURL } from "node:url";
+
+const target = new URL(process.env.PIANISSIMO_TEST_URL || "http://127.0.0.1:8765/");
+const playwright = await import(process.env.PLAYWRIGHT_MODULE
+    ? pathToFileURL(process.env.PLAYWRIGHT_MODULE).href : "playwright");
+const engine = process.env.PIANISSIMO_BROWSER || "chromium";
+const browser = await playwright[engine].launch({
+    executablePath: process.env.PIANISSIMO_BROWSER_BIN || undefined,
+});
+const lesson = JSON.parse(await readFile(new URL("../lessons/example.json", import.meta.url)));
+const context = await browser.newContext({ viewport: { width: 1194, height: 834 }, hasTouch: true });
+const unexpected = [];
+await context.route("**/*", (route) => {
+    if (new URL(route.request().url()).origin === target.origin) return route.continue();
+    unexpected.push(route.request().url());
+    return route.abort();
+});
+const page = await context.newPage();
+if (process.env.PIANISSIMO_BROWSER_VERBOSE) {
+    page.on("console", (message) => console.log(message.type(), message.text()));
+    page.on("pageerror", (error) => console.log(error));
+    page.on("requestfailed", (request) => console.log("Request failed", request.url(), request.failure()));
+}
+const errors = [];
+page.on("pageerror", (error) => errors.push(error.message));
+const api = (path) => new URL(`/api/v1${path}`, target).href;
+let websocket;
+let online = true;
+await page.routeWebSocket("**/api/v1/events", (socket) => {
+    if (online) {
+        websocket = socket;
+        socket.connectToServer();
+    } else {
+        socket.close();
+    }
+});
+const submit = async (payload) => {
+    const response = await context.request.put(api("/lesson"), { data: payload });
+    assert.equal(response.status(), 200, await response.text());
+};
+const cli = (args, input) => {
+    const params = process.env.PIANISSIMO_TEST_SSH
+        ? [...(process.env.SSH_CONFIG ? ["-F", process.env.SSH_CONFIG] : []),
+           "-o", "BatchMode=yes", process.env.PIANISSIMO_TEST_SSH, "~/.local/bin/pianissimo", ...args]
+        : args;
+    const binary = process.env.PIANISSIMO_TEST_SSH ? "ssh" : process.env.PIANISSIMO_TEST_CLI;
+    const result = spawnSync(binary, params, { input, encoding: "utf8", timeout: 10_000 });
+    assert.equal(result.status, 0, result.stderr || String(result.error));
+    return JSON.parse(result.stdout);
+};
+const useCli = process.env.PIANISSIMO_TEST_SSH || process.env.PIANISSIMO_TEST_CLI;
+async function hardwareReadback() {
+    assert.ok(useCli, "hardware verification needs the SSH or local CLI");
+    const original = cli(["metronome", "status"]);
+    const testBpm = original.bpm === 86 ? 87 : 86;
+    const testMeter = original.beat === "4/4" ? "3/4" : "4/4";
+    const testVolume = original.volume === 6 ? "5" : "6";
+    const metro = (...args) => cli(["metronome", ...args]);
+    const confirmed = async (property, value) => {
+        await page.getByText("Waiting for the piano…", { exact: true }).waitFor({ state: "hidden" });
+        assert.equal(metro("status")[property], value);
+    };
+    try {
+        await page.getByLabel("Time signature", { exact: true }).selectOption(testMeter);
+        await confirmed("beat", testMeter);
+        await page.getByLabel("Set tempo", { exact: true }).fill(String(testBpm));
+        await page.getByRole("button", { name: "Set", exact: true }).click();
+        await confirmed("bpm", testBpm);
+        await page.waitForFunction((bpm) => document.querySelector(".bpm").textContent === String(bpm), testBpm);
+        await page.getByLabel("Volume", { exact: true }).selectOption(testVolume);
+        await confirmed("volume", Number(testVolume));
+        const change = original.running ? "Stop metronome" : "Start metronome";
+        await page.getByRole("button", { name: change, exact: true }).click();
+        await confirmed("running", !original.running);
+        const external = testBpm + 1;
+        metro("tempo", String(external));
+        await page.waitForFunction((bpm) => document.querySelector(".bpm").textContent === String(bpm), external);
+        console.log("PASS: browser tempo, meter, volume and start/stop verified by FP-10 readback; external CLI change pushed to browser");
+    } finally {
+        metro("beat", original.beat);
+        metro("tempo", String(original.bpm));
+        metro("volume", String(original.volume));
+        assert.deepEqual(metro(original.running ? "start" : "stop"), original);
+    }
+}
+
+async function assertTheme(theme) {
+    await page.waitForFunction((expected) => {
+        const root = document.documentElement;
+        return root.dataset.theme === expected && getComputedStyle(root).colorScheme === expected;
+    }, theme);
+}
+
+async function assertScoreInk(hex) {
+    await page.waitForFunction((color) => {
+        const score = document.querySelector(".notation svg");
+        return score?.querySelector(`[stroke="${color}"], [fill="${color}"]`);
+    }, hex, { timeout: 5_000 });
+}
+
+let initialLesson;
+try {
+    initialLesson = await (await context.request.get(api("/lesson"))).json();
+    await page.goto(target.href);
+    await page.getByRole("heading", { name: "Practice", exact: true }).waitFor();
+    await assertTheme("dark");
+    await page.getByRole("button", { name: "Switch to light theme" }).click();
+    await assertTheme("light");
+    await page.reload();
+    await assertTheme("light");
+    await page.getByRole("button", { name: "Switch to dark theme" }).click();
+    await assertTheme("dark");
+    await page.locator(".instrument-status").getByText(/Recorder offline|FP-10 connected|Piano disconnected/).waitFor();
+    lesson.title = "Agent-submitted lesson";
+    lesson.exercises[0].title = "Agent scale <b>literal</b>";
+    if (useCli) {
+        assert.equal(cli(["lesson", "load", "-"], JSON.stringify(lesson)).lesson.title, lesson.title);
+    } else {
+        await submit(lesson);
+    }
+    await page.getByRole("heading", { name: lesson.exercises[0].title }).waitFor();
+    assert.equal(await page.locator(".exercise h2 b").count(), 0);
+    await page.getByRole("spinbutton", { name: "Repetitions" }).fill("2");
+    await page.getByRole("spinbutton", { name: "Repetitions" }).press("Tab");
+    await page.waitForFunction(() => document.querySelector("#repetitions").value === "2");
+
+    await page.getByRole("button", { name: "Start practice" }).click();
+    await page.getByRole("button", { name: "Pause", exact: true }).click();
+    await page.getByRole("button", { name: "Resume", exact: true }).waitFor();
+    const paused = await (await context.request.get(api("/practice"))).json();
+    assert.equal(paused.phase, "paused");
+    if (useCli) assert.equal(cli(["practice", "status"]).phase, "paused");
+    await page.getByRole("button", { name: "Complete repetition" }).click();
+    await page.getByRole("button", { name: "Start next repetition" }).click();
+    await page.getByRole("button", { name: "Pause", exact: true }).waitFor();
+    await page.getByRole("button", { name: "Next →" }).click();
+    await page.getByRole("heading", { name: "Four steady beats" }).waitFor();
+    await page.locator(".notation svg").first().waitFor();
+    assert.equal(await page.getByText("This score could not be displayed.").count(), 0);
+    await assertScoreInk("#eaf2eb");
+    await page.getByRole("button", { name: "Switch to light theme" }).click();
+    await assertScoreInk("#161c18");
+    await page.getByRole("button", { name: "Switch to dark theme" }).click();
+    await assertScoreInk("#eaf2eb");
+    await page.getByRole("button", { name: "← Previous" }).click();
+    await page.getByRole("button", { name: "Resume", exact: true }).waitFor();
+
+    for (const [width, height] of [[1194, 834], [834, 1194], [1024, 768], [390, 844]]) {
+        await page.setViewportSize({ width, height });
+        const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+        assert.equal(overflow, false, `horizontal overflow at ${width}x${height}`);
+        for (const name of ["Resume", "Metronome"]) {
+            const button = page.getByRole("button", { name, exact: true });
+            assert.ok((await button.boundingBox()).height >= 44);
+        }
+    }
+
+    online = false;
+    websocket.close();
+    await page.getByText("Reconnecting", { exact: true }).waitFor();
+    lesson.exercises[0].title = "Updated during reconnect";
+    await submit(lesson);
+    online = true;
+    await page.getByRole("heading", { name: "Updated during reconnect" }).waitFor();
+    await page.getByRole("button", { name: "Recordings", exact: true }).click();
+    await page.getByRole("heading", { name: "Recordings" }).waitFor();
+    await page.waitForFunction(() =>
+        document.querySelector(".recording") || document.querySelector(".recordings p")?.textContent === "No recordings yet.");
+    await page.getByRole("button", { name: "Metronome", exact: true }).click();
+    await page.getByRole("heading", { name: "Metronome" }).waitFor();
+    const recorder = (await (await context.request.get(api("/state"))).json()).recorder;
+    if (recorder.piano.status !== "ready") {
+        assert.ok(await page.getByRole("button", { name: "Start metronome" }).isDisabled());
+    }
+    if (process.env.PIANISSIMO_TEST_HARDWARE) await hardwareReadback();
+    assert.deepEqual(unexpected, [], "the UI requested resources from another origin");
+    assert.deepEqual(errors, [], "browser errors");
+    console.log(`PASS ${engine}: live lesson, input as text, practice controls, MusicXML, reconnect, recordings, four viewports, persistent themes, local assets`);
+} finally {
+    if (initialLesson?.lesson) {
+        await submit(initialLesson.lesson);
+        for (let i = 0; i < initialLesson.exercise_index; ++i) {
+            await context.request.post(api("/lesson/navigation"), { data: { direction: "next" } });
+        }
+    } else if (initialLesson) {
+        await context.request.delete(api("/lesson"));
+    }
+    await browser.close();
+}

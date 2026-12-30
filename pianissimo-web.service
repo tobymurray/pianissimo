@@ -1,0 +1,17 @@
+[Unit]
+Description=Pianissimo practice interface
+Wants=network-online.target
+After=network-online.target pianissimo.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=__DEPLOY_USER__
+EnvironmentFile=-/etc/pianissimo/web.env
+ExecStart=__DEPLOY_HOME__/.local/bin/pianissimo-web
+Restart=always
+RestartSec=3
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

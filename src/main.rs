@@ -29,6 +29,7 @@
 //!                                can still be deleted
 //!   PIANISSIMO_REC_DIR               output directory                  (default ~/recordings)
 
+mod agent;
 mod control;
 mod metronome;
 mod midi;
@@ -111,6 +112,7 @@ fn log(msg: &str) {
 fn run_session(
     cfg: &Config,
     requests: &control::Requests,
+    observed: &control::Observed,
     last_saved: &mut Option<(PathBuf, Instant)>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let recorder = Arc::new(Mutex::new(Recorder::new(
@@ -123,11 +125,13 @@ fn run_session(
         return Ok(());
     };
     let practice = Arc::new(Mutex::new(practice::Practice::default()));
+    observed.lock().unwrap().piano = pianissimo_domain::Piano::Connecting;
     let (sender, receiver) = std::sync::mpsc::sync_channel(1);
     let worker_practice = practice.clone();
+    let worker_observed = observed.clone();
     let worker = std::thread::Builder::new()
         .name("pianissimo-metronome".into())
-        .spawn(move || metronome::run(sysex, worker_practice, receiver));
+        .spawn(move || metronome::run(sysex, worker_practice, worker_observed, receiver));
     if worker.is_ok() {
         *requests.lock().unwrap() = Some(sender);
     } else if let Err(error) = &worker {
@@ -162,17 +166,22 @@ fn run_session(
         };
         match toggle {
             Toggle::None => {}
-            Toggle::Started => connection.chirp(&CHIRP_RISING),
+            Toggle::Started => {
+                observed.lock().unwrap().recording = true;
+                connection.chirp(&CHIRP_RISING);
+            }
             Toggle::StoppedEmpty | Toggle::Stopped(_) => {
                 if let Toggle::Stopped(take) = toggle {
                     match recording::save(&cfg.rec_dir, take, timeline) {
                         Ok(path) => {
                             log(&format!("recording STOPPED -> {}", path.display()));
                             *last_saved = Some((path, Instant::now()));
+                            observed.lock().unwrap().recordings_revision += 1;
                         }
                         Err(e) => log(&format!("write failed: {e}")),
                     }
                 }
+                observed.lock().unwrap().recording = false;
                 if !shutdown && !disconnected {
                     connection.chirp(&CHIRP_FALLING);
                 }
@@ -185,6 +194,7 @@ fn run_session(
                     Some(Ok(dest)) => {
                         log(&format!("DELETED most recent -> {}", dest.display()));
                         *last_saved = None;
+                        observed.lock().unwrap().recordings_revision += 1;
                         connection.chirp(&CHIRP_DELETED);
                     }
                     Some(Err(e)) => {
@@ -207,6 +217,9 @@ fn run_session(
             if let Ok(worker) = worker {
                 let _ = worker.join();
             }
+            let mut observed = observed.lock().unwrap();
+            observed.piano = pianissimo_domain::Piano::Disconnected;
+            observed.recording = false;
             return Ok(());
         }
         std::thread::sleep(Duration::from_millis(5));
@@ -218,10 +231,13 @@ fn main() {
     if let Some(mode) = args.first() {
         let result = match mode.as_str() {
             "metronome" => control::cli(&args[1..]),
+            "lesson" | "practice" => agent::cli(&args),
             "--help" | "-h" => {
                 println!(
                     "pianissimo [metronome status|start|stop|toggle|tempo BPM|beat N/D|volume N]"
                 );
+                println!("pianissimo lesson load FILE|status|next|previous|clear");
+                println!("pianissimo practice status");
                 Ok(())
             }
             _ => Err(format!("unknown command {mode}; see --help")),
@@ -236,7 +252,9 @@ fn main() {
     let cfg = Config::from_env();
     install_signal_handlers();
     let requests = control::Requests::default();
-    let _server = match control::Server::start(requests.clone()) {
+    let observed = control::Observed::default();
+    observed.lock().unwrap().piano = pianissimo_domain::Piano::Disconnected;
+    let _server = match control::Server::start(requests.clone(), observed.clone()) {
         Ok(server) => Some(server),
         Err(e) => {
             log(&format!("metronome socket unavailable: {e}"));
@@ -256,7 +274,7 @@ fn main() {
     ));
 
     while !SHUTDOWN.load(Ordering::SeqCst) {
-        if let Err(e) = run_session(&cfg, &requests, &mut last_saved) {
+        if let Err(e) = run_session(&cfg, &requests, &observed, &mut last_saved) {
             log(&format!("session error: {e}"));
         }
         if SHUTDOWN.load(Ordering::SeqCst) {

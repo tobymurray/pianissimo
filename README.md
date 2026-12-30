@@ -1,8 +1,9 @@
 # pianissimo
 
 A small Rust daemon that records MIDI from a **Roland FP-10** on a Raspberry Pi
-and saves it as Standard MIDI Files, organised by date. You control it from the
-piano keyboard, and there's no screen.
+and saves it as Standard MIDI Files, organised by date. The piano keyboard
+controls recording. The optional LAN web interface adds FP-10 metronome
+controls, guided practice, and recording downloads.
 
 ## How it works
 
@@ -32,15 +33,18 @@ Recordings land in:
 | Path | Purpose |
 |------|---------|
 | `src/main.rs` | daemon lifecycle and reconnection |
-| `src/midi.rs`, `src/roland.rs` | ALSA transport and FP-10 SysEx framing |
+| `src/midi.rs`, `src/metronome.rs` | ALSA transport and FP-10 control via `piano-sysex` |
 | `src/recording.rs`, `src/practice.rs` | recording gestures, MIDI files, and practice sidecars |
-| `src/metronome.rs`, `src/control.rs` | metronome control and local socket/CLI |
+| `src/control.rs`, `src/agent.rs` | recorder socket and SSH-friendly CLI |
+| `crates/domain` | shared lesson validation, API types, and WebSocket events |
+| `crates/web` | Axum server, session clock, lesson state, and read-only recording library |
+| `crates/frontend` | Leptos CSR interface, CSS, and bundled MusicXML renderer |
 | `src/bin/fp10-probe.rs` | standalone USB MIDI diagnostic |
 | `.cargo/config.toml` | default build target = Pi (aarch64) + cross linker |
 | `sysroot/` | aarch64 `libasound` vendored from the Pi (for cross-linking) |
-| `build.sh` | cross-compile (sets the pkg-config shim env) |
-| `deploy.sh` | build + copy binary & unit to the Pi + restart the service |
-| `pianissimo.service` | systemd unit template (runs as the deploy user, group `audio`) |
+| `build.sh` | cross-compile the binaries and build the WASM frontend |
+| `deploy.sh` | install the binaries, frontend assets, and web service on the Pi |
+| `pianissimo.service`, `pianissimo-web.service` | systemd unit templates |
 | `pull-render.sh` | **PC-side**: back up takes from the Pi + render them to audio |
 
 ## Build & deploy
@@ -48,21 +52,28 @@ Recordings land in:
 This is developed on an x86_64 host and cross-compiled for the Pi.
 
 ```sh
-./build.sh                 # -> target/aarch64-unknown-linux-gnu/release/pianissimo
-./deploy.sh                # build, ship to piano-pi, (re)start the service
+./build.sh                 # native Pi binaries and target/pianissimo-web/
+./deploy.sh                # build and deploy to piano-pi
 PI_HOST=otherhost ./deploy.sh   # different ssh host
 ```
 
 ### One-time host prerequisites
 
 ```sh
-rustup target add aarch64-unknown-linux-gnu
+rustup target add aarch64-unknown-linux-gnu wasm32-unknown-unknown
+cargo install trunk --locked
+# Python 3 is used by the Trunk build hook.
 # aarch64 cross linker (Arch): pacman -S aarch64-linux-gnu-gcc
 ```
 
 The aarch64 `libasound` under `sysroot/` was copied from the Pi:
 `/usr/lib/aarch64-linux-gnu/libasound.so.2.0.0`. Refresh it only if the Pi's
 ALSA major version changes.
+
+Open the URL printed by deployment in Safari on the same LAN. To pin it, tap
+**Share → Add to Home Screen**, turn on **Open as Web App** if offered, then
+tap **Add**. The setup guide covers LAN settings, lesson examples, and test
+commands. [Practice interface and agent API](docs/practice-web.md)
 
 ## Configuration (env / unit file)
 
@@ -103,7 +114,8 @@ pianissimo metronome volume 5
 ```
 
 Replies are JSON with running state, BPM, tempo unit, meter, volume (1–10),
-and downbeat accent. BPM uses the piano's unit for its current meter. For
+and downbeat accent. Tempo writes accept 10–500 BPM within the current
+meter's hardware range. BPM uses the piano's unit for its current meter. For
 example, 4/4 uses quarter notes and 6/8 uses dotted quarters. A meter change
 can change the reported BPM. Commands check the actual USB MIDI state and
 return a nonzero exit status with details if they cannot verify an operation.
@@ -115,7 +127,10 @@ The owner-only Unix socket also accepts these commands without the
 `pianissimo metronome` prefix. Send one newline-terminated UTF-8 command per
 connection. The daemon sends one JSON line containing `ok` and either
 `state` or `error`, then closes the connection. When overriding the socket
-path, use a directory writable only by the service account.
+path, use a directory writable only by the service account. The web service
+uses the socket's `observe` command to fetch the cached recorder snapshot.
+That command sends one `Recorder` JSON object and performs no additional MIDI
+queries.
 
 ### Practice sidecars
 

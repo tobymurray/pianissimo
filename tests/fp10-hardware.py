@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.request
 
 
 def wait_for(check, timeout=8):
@@ -39,13 +40,35 @@ def midi_fixture(path, events):
     )
 
 
-def run(binary, directory):
+def run(binary, directory, web_binary=None, assets=None):
     socket = directory / "metro.sock"
     recordings = directory / "recordings"
     log = directory / "daemon.log"
     env = dict(os.environ, PIANISSIMO_SOCKET=str(socket),
                PIANISSIMO_MIDI_LOCK=str(directory / "isolated.lock"),
-               PIANISSIMO_REC_DIR=str(recordings), PIANISSIMO_HOLD_SECONDS="0.2")
+               PIANISSIMO_REC_DIR=str(recordings), PIANISSIMO_HOLD_SECONDS="0.2",
+               PIANISSIMO_WEB_BIND="127.0.0.1:0",
+               PIANISSIMO_WEB_SOCKET=str(directory / "web.sock"),
+               PIANISSIMO_LESSON_FILE=str(directory / "lesson.json"))
+
+    web = None
+    url = None
+
+    def start_web():
+        nonlocal web, url
+        web_log = directory / "web.log"
+        with web_log.open("w") as output:
+            web = subprocess.Popen([web_binary], env=dict(env, PIANISSIMO_WEB_ASSETS=assets),
+                                   stdout=output, stderr=output)
+        address = wait_for(lambda: re.search(r"http://127\.0\.0\.1:\d+", web_log.read_text()))
+        url = address[0] + "/api/v1"
+        wait_for(lambda: api("/state")["recorder"]["piano"]["status"] == "ready")
+
+    def api(path, body=None):
+        data = None if body is None else json.dumps(body).encode()
+        req = urllib.request.Request(url + path, data=data, headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=10) as response:
+            return json.load(response) if response.status != 204 else None
 
     def cli(*words):
         result = subprocess.run([binary, "metronome", *words], env=env,
@@ -95,6 +118,17 @@ def run(binary, directory):
         # Inject into this test daemon's ALSA port only.
         play(port, "begin", [(0, b"\x90\x15\x50"), (30, b"\x80\x15\x00")])
         wait_for(lambda: "recording STARTED" in log.read_text())
+        if web_binary:
+            start_web()
+            assert api("/state")["recorder"]["recording"]
+            api("/metronome", {"command": "tempo", "bpm": 86})
+            assert cli("status")["bpm"] == 86
+            api("/metronome", {"command": "tempo", "bpm": 85})
+            stop(web)
+            play(port, "web-down", [(0, b"\x90\x3e\x50"), (15, b"\x80\x3e\x00")])
+            assert daemon.poll() is None
+            start_web()
+            assert api("/state")["recorder"]["recording"]
         performance = play(port, "note", [(0, b"\x90\x3c\x50"),
                                           (1200, b"\x80\x3c\x00")], background=True)
         assert cli("start")["running"]
@@ -110,6 +144,14 @@ def run(binary, directory):
         contents = midi.read_bytes()
         assert contents.startswith(b"MThd") and b"\x90\x3c\x50" in contents
         assert b"\xf0" not in contents and b"\x90\x15" not in contents
+        if web_binary:
+            assert b"\x90\x3e\x50" in contents
+            take = api("/recordings")[0]
+            assert take["has_metadata"] and take["metronome_at_start"]["bpm"] == 85
+            with urllib.request.urlopen(f"{url}/recordings/{take['id']}/midi", timeout=5) as response:
+                assert response.read() == contents
+            print("PASS: real metronome over HTTP, continuous recording while web server stopped, "
+                  "recording state after web restart, MIDI download and practice metadata")
         sidecar = json.loads(midi.with_suffix(".json").read_text())
         assert sidecar["version"] == 1
         assert sidecar["metronome_at_start"]["bpm"] == 85
@@ -140,6 +182,8 @@ def run(binary, directory):
                 assert restored == original, (original, restored)
                 print("Restored", restored)
         finally:
+            if web is not None and web.poll() is None:
+                stop(web)
             if daemon.poll() is None:
                 stop(daemon)
             print(log.read_text(), end="")
@@ -147,4 +191,7 @@ def run(binary, directory):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="pianissimo-hardware-") as name:
-        run(str(Path(sys.argv[1]).resolve()), Path(name))
+        if len(sys.argv) not in (2, 4):
+            raise SystemExit("Usage: fp10-hardware.py RECORDER [WEB_BINARY WEB_ASSETS]")
+        run(str(Path(sys.argv[1]).resolve()), Path(name),
+            *(str(Path(path).resolve()) for path in sys.argv[2:]))

@@ -3,10 +3,13 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use pianissimo::roland::{self, Address, State};
+use pianissimo::roland::State;
+use pianissimo_domain::{Metronome, Piano as PianoStatus, METERS};
+use piano_sysex::fp10::{self, Fp10, Meter, NoteUnit, Tempo, Volume};
+use piano_sysex::protocol::{self, Codec, Identity, Message, Request as Rq1};
 use serde_json::{json, Value};
 
-use crate::{midi::SysEx, practice::Practice};
+use crate::{control::Observed, midi::SysEx, practice::Practice};
 
 const POLL_INTERVAL: Duration = Duration::from_millis(250);
 const RETRY_INTERVAL: Duration = Duration::from_secs(2);
@@ -56,8 +59,8 @@ impl Command {
             Self::Toggle => Change::Running(!state.running),
             Self::AdjustTempo(delta) => {
                 let bpm = i32::from(state.bpm) + i32::from(delta);
-                if !(1..=999).contains(&bpm) {
-                    return Err("relative tempo is outside 1–999 BPM".into());
+                if !(i32::from(Tempo::MIN)..=i32::from(Tempo::MAX)).contains(&bpm) {
+                    return Err("relative tempo is outside 10–500 BPM".into());
                 }
                 Change::Tempo(bpm as u16)
             }
@@ -74,66 +77,148 @@ impl Change {
         match self {
             Self::Running(value) => state.running == value,
             Self::Tempo(value) => state.bpm == value,
-            Self::Beat(index) => state.beat == roland::BEATS[usize::from(index)],
+            Self::Beat(index) => state.beat == METERS[usize::from(index)],
             Self::Volume(value) => state.volume == value,
         }
     }
 
-    fn packet(self) -> Vec<u8> {
+    fn write(self) -> Result<fp10::Write, String> {
         match self {
-            Self::Running(_) => roland::write(roland::TOGGLE, &[0]),
-            Self::Tempo(bpm) => roland::write(roland::TEMPO, &roland::tempo_bytes(bpm)),
-            Self::Beat(index) => roland::write(roland::SETTINGS, &[index]),
-            Self::Volume(value) => roland::write(roland::VOLUME, &[value]),
+            Self::Running(_) => Ok(fp10::toggle()),
+            Self::Tempo(bpm) => Tempo::new(bpm).map(fp10::set_tempo),
+            Self::Beat(index) => {
+                let (numerator, denominator) = meter_pair(METERS[usize::from(index)]);
+                Meter::new(numerator, denominator).map(fp10::set_meter)
+            }
+            Self::Volume(level) => Volume::new(level).map(fp10::set_volume),
         }
+        .map_err(|error| error.to_string())
     }
+}
+
+fn meter_pair(meter: &str) -> (u8, u8) {
+    let (n, d) = meter.split_once('/').unwrap();
+    (n.parse().unwrap(), d.parse().unwrap())
 }
 
 struct Piano {
     midi: SysEx,
-    identified: bool,
+    profile: Option<Fp10>,
+    unsupported: bool,
     practice: Arc<Mutex<Practice>>,
+    observed: Observed,
 }
 
 impl Piano {
-    fn check_identity(&mut self) -> Result<(), String> {
-        if !self.identified {
-            self.identified = self
-                .midi
-                .exchange(&roland::IDENTITY_REQUEST, roland::fp10_identity)?;
+    fn profile(&mut self) -> Result<Fp10, String> {
+        if let Some(profile) = self.profile {
+            return Ok(profile);
         }
-        if self.identified {
-            Ok(())
-        } else {
-            Err("instrument did not identify as a Roland FP-10".into())
-        }
+        let identity_request = protocol::identity_request(fp10::DEFAULT_DEVICE_ID)
+            .map_err(|error| error.to_string())?;
+        let identity = self
+            .midi
+            .exchange(&identity_request, |bytes| Identity::decode(bytes).ok())?;
+        let (codec, request) = fp10::setup_query(identity).map_err(|error| {
+            self.unsupported = true;
+            error.to_string()
+        })?;
+        let identification = self.exchange(codec, request, |bytes, _| {
+            Ok(Fp10::identify(identity, bytes))
+        })?;
+        let profile = identification.map_err(|error| {
+            self.unsupported = true;
+            error.to_string()
+        })?;
+        self.profile = Some(profile);
+        Ok(profile)
     }
 
-    fn read<const N: usize>(&self, address: Address) -> Result<[u8; N], String> {
+    fn exchange<T>(
+        &self,
+        codec: Codec<'_, 4>,
+        request: Rq1<4>,
+        decode: impl Fn(&[u8], protocol::Data<'_, 4>) -> Result<T, piano_sysex::Error>,
+    ) -> Result<T, String> {
+        let mut frame = [0; 64];
+        let bytes = codec
+            .encode(Message::Request(request), &mut frame)
+            .map_err(|error| error.to_string())?;
         self.midi
-            .exchange(&roland::read(address, N as u8), |bytes| {
-                let (reply_address, data) = roland::decode(bytes)?;
-                if reply_address == address {
-                    data.try_into().ok()
-                } else {
-                    None
-                }
-            })
-            .map_err(|error| format!("reading {address:02x?}: {error}"))
+            .exchange(bytes, |bytes| {
+                let Message::Data(data) = codec.decode(bytes).ok()? else {
+                    return None;
+                };
+                request.matches(data).then(|| decode(bytes, data))
+            })?
+            .map_err(|error| error.to_string())
+    }
+
+    fn read<T>(&self, profile: Fp10, read: fp10::Read<T>) -> Result<T, String> {
+        self.exchange(profile.codec(), read.request(), |_, data| {
+            read.response(data)?.ok_or(piano_sysex::Error::Unrelated)
+        })
+    }
+
+    fn send(&self, profile: Fp10, write: fp10::Write) -> Result<(), String> {
+        let mut frame = [0; 64];
+        let bytes = profile
+            .codec()
+            .encode(write.message(), &mut frame)
+            .map_err(|error| error.to_string())?;
+        self.midi.send(bytes)
     }
 
     fn read_state(&mut self) -> Reply {
-        let result = (|| {
-            self.check_identity()?;
-            let playback = self.read(roland::PLAYBACK)?;
-            let settings = self.read(roland::SETTINGS)?;
-            State::decode(playback, settings)
-                .ok_or_else(|| "piano returned inconsistent or unsupported metronome values".into())
+        let result: Reply = (|| {
+            self.unsupported = false;
+            let profile = self.profile()?;
+            let playback = self.read(profile, fp10::read_playback())?;
+            let settings = self.read(profile, fp10::read_settings())?;
+            if playback.meter != settings.meter {
+                return Err("Meter changed between instrument reads.".into());
+            }
+            let tempo_unit = match playback.unit {
+                NoteUnit::Half => "half",
+                NoteUnit::DottedQuarter => "dotted-quarter",
+                NoteUnit::Quarter => "quarter",
+                NoteUnit::Eighth => "eighth",
+                _ => return Err("Unrecognized tempo note unit.".into()),
+            };
+            Ok(State {
+                bpm: playback.bpm,
+                running: playback.running,
+                beat: METERS
+                    .into_iter()
+                    .find(|meter| meter_pair(meter) == playback.meter.signature())
+                    .ok_or("Unrecognized meter.")?,
+                tempo_unit,
+                volume: settings.volume.level(),
+                accented: settings.accent,
+            })
         })();
         self.practice
             .lock()
             .unwrap()
             .observe(result.as_ref().ok().copied());
+        self.observed.lock().unwrap().piano = match &result {
+            Ok(state) => PianoStatus::Ready {
+                metronome: Metronome {
+                    bpm: state.bpm,
+                    tempo_unit: state.tempo_unit.into(),
+                    beat: state.beat.into(),
+                    volume: state.volume,
+                    running: state.running,
+                    accented: state.accented,
+                },
+            },
+            Err(reason) if self.unsupported => PianoStatus::Unsupported {
+                reason: reason.clone(),
+            },
+            Err(reason) => PianoStatus::Unavailable {
+                reason: reason.clone(),
+            },
+        };
         result
     }
 
@@ -145,15 +230,12 @@ impl Piano {
 
         // Closing the remote gate makes this FP-10 re-convert the native
         // tempo and can lose precision. Leave it open until the piano resets.
-        match self.read::<1>(roland::REMOTE)? {
-            [1] => {}
-            [0] => {
-                self.midi.send(&roland::write(roland::REMOTE, &[1]))?;
-                if self.read::<1>(roland::REMOTE)? != [1] {
-                    return Err("piano did not enable remote control".into());
-                }
+        let profile = self.profile()?;
+        if !self.read(profile, fp10::read_remote())? {
+            self.send(profile, fp10::set_remote(true))?;
+            if !self.read(profile, fp10::read_remote())? {
+                return Err("piano did not enable remote control".into());
             }
-            _ => return Err("piano returned an invalid remote-control flag".into()),
         }
 
         // Read again after the handshake so relative adjustments and toggles
@@ -162,7 +244,7 @@ impl Piano {
         let Some(change) = command.plan(before)? else {
             return Ok(before);
         };
-        self.midi.send(&change.packet())?;
+        self.send(profile, change.write()?)?;
         // Never re-send a toggle after a timeout. Only re-read the state.
         let first = self.read_state();
         let observed = match first {
@@ -191,16 +273,25 @@ fn open_access_lock() -> std::io::Result<File> {
         .open(path)
 }
 
-pub fn run(midi: SysEx, practice: Arc<Mutex<Practice>>, requests: mpsc::Receiver<Request>) {
+pub fn run(
+    midi: SysEx,
+    practice: Arc<Mutex<Practice>>,
+    observed: Observed,
+    requests: mpsc::Receiver<Request>,
+) {
     // A diagnostic can take this same flock while the daemon keeps recording.
     let access_lock = open_access_lock();
     if let Err(error) = &access_lock {
-        crate::log(&format!("metronome MIDI lock unavailable: {error}"));
+        let reason = format!("metronome MIDI lock unavailable: {error}");
+        crate::log(&reason);
+        observed.lock().unwrap().piano = PianoStatus::Unavailable { reason };
     }
     let mut piano = Piano {
         midi,
-        identified: false,
+        profile: None,
+        unsupported: false,
         practice,
+        observed,
     };
     let mut next_poll = Instant::now();
     loop {
@@ -235,6 +326,9 @@ pub fn run(midi: SysEx, practice: Arc<Mutex<Practice>>, requests: mpsc::Receiver
                     }
                     Ok(_) => {
                         piano.practice.lock().unwrap().observe(None);
+                        piano.observed.lock().unwrap().piano = PianoStatus::Unavailable {
+                            reason: "FP-10 MIDI is busy with a diagnostic.".into(),
+                        };
                         POLL_INTERVAL
                     }
                     Err(_) => RETRY_INTERVAL,

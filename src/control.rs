@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use pianissimo::roland;
+use pianissimo_domain::{Recorder, METERS, TEMPO_MAX, TEMPO_MIN};
 use serde_json::{json, Value};
 
 use crate::metronome::{state_json, Command, Request};
@@ -18,6 +18,7 @@ const IO_TIMEOUT: Duration = Duration::from_millis(500);
 const MAX_LINE: usize = 128;
 
 pub type Requests = Arc<Mutex<Option<mpsc::SyncSender<Request>>>>;
+pub type Observed = Arc<Mutex<Recorder>>;
 
 fn socket_path() -> io::Result<PathBuf> {
     if let Some(path) = std::env::var_os("PIANISSIMO_SOCKET") {
@@ -40,7 +41,7 @@ pub struct Server {
 }
 
 impl Server {
-    pub fn start(requests: Requests) -> io::Result<Self> {
+    pub fn start(requests: Requests, observed: Observed) -> io::Result<Self> {
         let path = socket_path()?;
         let parent = path.parent().unwrap();
         DirBuilder::new()
@@ -82,7 +83,7 @@ impl Server {
                 while !SHUTDOWN.load(std::sync::atomic::Ordering::SeqCst) {
                     match listener.accept() {
                         Ok((stream, _)) => {
-                            let _ = serve(stream, &requests);
+                            let _ = serve(stream, &requests, &observed);
                         }
                         Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
                             std::thread::sleep(Duration::from_millis(20));
@@ -130,14 +131,14 @@ fn parse(line: &str) -> Result<Command, String> {
                 value
                     .parse::<u16>()
                     .ok()
-                    .filter(|bpm| (1..=999).contains(bpm))
-                    .ok_or("tempo must be 1–999 BPM; the piano's range depends on the beat")?,
+                    .filter(|bpm| (TEMPO_MIN..=TEMPO_MAX).contains(bpm))
+                    .ok_or("tempo must be 10–500 BPM; the piano's range depends on the beat")?,
             ),
             ["beat", value] => Command::Beat(
-                roland::BEATS
+                METERS
                     .iter()
                     .position(|beat| beat == value)
-                    .ok_or_else(|| format!("unsupported beat; use {}", roland::BEATS.join(", ")))?
+                    .ok_or_else(|| format!("unsupported beat; use {}", METERS.join(", ")))?
                     as u8,
             ),
             ["volume", value] => Command::Volume(
@@ -155,7 +156,7 @@ fn parse(line: &str) -> Result<Command, String> {
     Ok(command)
 }
 
-fn read_command(stream: &mut UnixStream) -> Result<Command, String> {
+fn read_command(stream: &mut UnixStream) -> Result<String, String> {
     let deadline = Instant::now() + IO_TIMEOUT;
     let mut line = Vec::new();
     while line.len() < MAX_LINE && Instant::now() < deadline {
@@ -171,15 +172,20 @@ fn read_command(stream: &mut UnixStream) -> Result<Command, String> {
             .read_exact(&mut byte)
             .map_err(|e| format!("reading command: {e}"))?;
         if byte[0] == b'\n' {
-            return parse(std::str::from_utf8(&line).map_err(|_| "command must be UTF-8")?);
+            return String::from_utf8(line).map_err(|_| "command must be UTF-8".into());
         }
         line.push(byte[0]);
     }
     Err("command too long or incomplete".into())
 }
 
-fn serve(mut stream: UnixStream, requests: &Requests) -> io::Result<()> {
-    let result = read_command(&mut stream).and_then(|command| {
+fn serve(mut stream: UnixStream, requests: &Requests, observed: &Observed) -> io::Result<()> {
+    let line = read_command(&mut stream);
+    stream.set_write_timeout(Some(IO_TIMEOUT))?;
+    if line.as_deref().is_ok_and(|line| line == "observe") {
+        return writeln!(stream, "{}", json!(&*observed.lock().unwrap()));
+    }
+    let result = line.and_then(|line| parse(&line)).and_then(|command| {
         let queue = requests
             .lock()
             .unwrap()
