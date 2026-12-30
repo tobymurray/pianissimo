@@ -232,6 +232,7 @@ async fn websocket_snapshots_then_deltas_then_fresh_snapshot_on_reconnect() {
         },
         recording: true,
         recordings_revision: 1,
+        exercise_capture: None,
     };
     setup.app.model().observe_recorder(recorder.clone());
     let piano = frame(&mut socket).await;
@@ -398,4 +399,46 @@ async fn metronome_command_waits_for_an_in_progress_observation() {
     drop(observation);
     // There is no daemon in this fixture, so the command reaches the socket and fails there.
     assert_eq!(response.await.unwrap().status(), 503);
+}
+
+#[tokio::test]
+async fn capture_rejects_stale_or_unmarked_exercises_and_unsafe_ids() {
+    let setup = Fixture::start().await;
+    let exercise = setup.app.model().selection.exercise_recording().unwrap();
+    let path = setup.http("/recordings/capture");
+    let invalid = setup
+        .client
+        .post(&path)
+        .json(&json!({"action":"discard", "id":"../../arbitrary.mid"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(invalid.status(), 422);
+    let stale = setup
+        .client
+        .post(&path)
+        .json(&json!({"action":"start", "exercise":exercise}))
+        .header("Origin", "http://example.org")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(stale.status(), 403);
+
+    setup
+        .client
+        .put(setup.http("/lesson"))
+        .json(&lesson())
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let invalid = setup
+        .client
+        .post(&path)
+        .json(&json!({"action":"start", "exercise":exercise}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(invalid.status(), 409);
 }

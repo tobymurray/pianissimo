@@ -31,6 +31,7 @@
 
 mod agent;
 mod control;
+mod exercise_capture;
 mod metronome;
 mod midi;
 mod practice;
@@ -43,6 +44,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use jiff::ZonedDateTime;
+use pianissimo_domain::ExerciseCapture;
 
 use recording::{Recorder, Toggle};
 
@@ -114,6 +116,7 @@ fn run_session(
     requests: &control::Requests,
     observed: &control::Observed,
     last_saved: &mut Option<(PathBuf, Instant)>,
+    capture: &mut exercise_capture::Capture,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let recorder = Arc::new(Mutex::new(Recorder::new(
         cfg.low_note,
@@ -145,12 +148,36 @@ fn run_session(
             last_check = Instant::now();
             !connection.port_present()
         };
+        let request = if shutdown || disconnected {
+            None
+        } else {
+            capture.next_request()
+        };
+        let mut request_result = Ok(());
+        let request = request.and_then(|request| {
+            if let Some(result) =
+                capture.review(&request.command, &cfg.rec_dir, last_saved, observed)
+            {
+                let _ = request.reply.send(result);
+                None
+            } else {
+                Some(request)
+            }
+        });
         let (toggle, timeline) = {
             let mut practice = practice.lock().unwrap();
             let mut recorder = recorder.lock().unwrap();
             let now = Instant::now();
             let toggle = if shutdown || disconnected {
                 recorder.stop(now)
+            } else if let Some(request) = &request {
+                match capture.control(&request.command, &mut recorder, now) {
+                    Ok(toggle) => toggle,
+                    Err(error) => {
+                        request_result = Err(error);
+                        Toggle::None
+                    }
+                }
             } else {
                 recorder.poll_gesture(now)
             };
@@ -167,21 +194,52 @@ fn run_session(
         match toggle {
             Toggle::None => {}
             Toggle::Started => {
-                observed.lock().unwrap().recording = true;
+                {
+                    let mut observed = observed.lock().unwrap();
+                    observed.recording = true;
+                    if let Some(exercise) = &capture.active {
+                        observed.exercise_capture = Some(ExerciseCapture::Recording {
+                            exercise: exercise.clone(),
+                        });
+                    }
+                }
                 connection.chirp(&CHIRP_RISING);
             }
             Toggle::StoppedEmpty | Toggle::Stopped(_) => {
-                if let Toggle::Stopped(take) = toggle {
-                    match recording::save(&cfg.rec_dir, take, timeline) {
+                let exercise = capture.active.take();
+                let mut saved = false;
+                let outcome = if let Toggle::Stopped(take) = toggle {
+                    match recording::save(&cfg.rec_dir, take, timeline, exercise.as_ref()) {
                         Ok(path) => {
                             log(&format!("recording STOPPED -> {}", path.display()));
-                            *last_saved = Some((path, Instant::now()));
-                            observed.lock().unwrap().recordings_revision += 1;
+                            *last_saved = Some((path.clone(), Instant::now()));
+                            saved = true;
+                            exercise.map(|exercise| {
+                                let id = path.file_stem().unwrap().to_string_lossy().into_owned();
+                                capture.review_path = Some(path);
+                                ExerciseCapture::Saved { exercise, id }
+                            })
                         }
-                        Err(e) => log(&format!("write failed: {e}")),
+                        Err(error) => {
+                            let message = format!("Recording could not be saved: {error}");
+                            log(&format!("write failed: {error}"));
+                            request_result = Err(message.clone());
+                            exercise.map(|exercise| ExerciseCapture::Failed { exercise, message })
+                        }
+                    }
+                } else {
+                    exercise.map(|exercise| ExerciseCapture::Empty { exercise })
+                };
+                {
+                    let mut observed = observed.lock().unwrap();
+                    observed.recording = false;
+                    if saved {
+                        observed.recordings_revision += 1;
+                    }
+                    if outcome.is_some() {
+                        observed.exercise_capture = outcome;
                     }
                 }
-                observed.lock().unwrap().recording = false;
                 if !shutdown && !disconnected {
                     connection.chirp(&CHIRP_FALLING);
                 }
@@ -193,8 +251,17 @@ fn run_session(
                 match target.map(|(path, _)| recording::trash_file(&cfg.rec_dir, path)) {
                     Some(Ok(dest)) => {
                         log(&format!("DELETED most recent -> {}", dest.display()));
+                        let reviewed = target
+                            .is_some_and(|(path, _)| capture.review_path.as_ref() == Some(path));
                         *last_saved = None;
-                        observed.lock().unwrap().recordings_revision += 1;
+                        {
+                            let mut observed = observed.lock().unwrap();
+                            observed.recordings_revision += 1;
+                            if reviewed {
+                                capture.review_path = None;
+                                observed.exercise_capture = None;
+                            }
+                        }
                         connection.chirp(&CHIRP_DELETED);
                     }
                     Some(Err(e)) => {
@@ -207,6 +274,9 @@ fn run_session(
                     }
                 }
             }
+        }
+        if let Some(request) = request {
+            let _ = request.reply.send(request_result);
         }
         if disconnected {
             log("piano disconnected");
@@ -254,7 +324,8 @@ fn main() {
     let requests = control::Requests::default();
     let observed = control::Observed::default();
     observed.lock().unwrap().piano = pianissimo_domain::Piano::Disconnected;
-    let _server = match control::Server::start(requests.clone(), observed.clone()) {
+    let (mut capture, capture_sender) = exercise_capture::Capture::new();
+    let _server = match control::Server::start(requests.clone(), capture_sender, observed.clone()) {
         Ok(server) => Some(server),
         Err(e) => {
             log(&format!("metronome socket unavailable: {e}"));
@@ -274,13 +345,13 @@ fn main() {
     ));
 
     while !SHUTDOWN.load(Ordering::SeqCst) {
-        if let Err(e) = run_session(&cfg, &requests, &observed, &mut last_saved) {
+        if let Err(e) = run_session(&cfg, &requests, &observed, &mut last_saved, &mut capture) {
             log(&format!("session error: {e}"));
         }
         if SHUTDOWN.load(Ordering::SeqCst) {
             break;
         }
-        std::thread::sleep(Duration::from_secs(2)); // pause before reconnecting
+        capture.wait_to_reconnect(&cfg.rec_dir, &mut last_saved, &observed);
     }
     log("pianissimo stopped");
 }

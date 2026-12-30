@@ -1,5 +1,9 @@
 //! Versioned contracts shared by the recorder, HTTP service, and browser.
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+
+mod capture;
+pub use capture::{date_directory, CaptureCommand, ExerciseCapture, ExerciseLink, RecordingId};
 
 pub const API: &str = "/api/v1";
 pub const LESSON_LIMIT: usize = 512 * 1024;
@@ -45,6 +49,8 @@ pub struct Recorder {
     pub piano: Piano,
     pub recording: bool,
     pub recordings_revision: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exercise_capture: Option<ExerciseCapture>,
 }
 
 impl Default for Recorder {
@@ -53,6 +59,7 @@ impl Default for Recorder {
             piano: Piano::Offline,
             recording: false,
             recordings_revision: 0,
+            exercise_capture: None,
         }
     }
 }
@@ -120,6 +127,8 @@ fn validate_meter(meter: &str) -> Result<(), String> {
 #[serde(deny_unknown_fields)]
 pub struct Lesson {
     pub schema_version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
     pub title: String,
     #[serde(default)]
     pub instructions: String,
@@ -129,6 +138,10 @@ pub struct Lesson {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Exercise {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub recording: bool,
     pub title: String,
     #[serde(default)]
     pub instructions: String,
@@ -194,16 +207,23 @@ impl Lesson {
         if self.schema_version != 1 {
             return Err("Unsupported lesson schema version. Use schema_version 1.".into());
         }
+        if let Some(id) = &self.id {
+            capture::validate_slug(id)?;
+        }
         check_text(&self.title, 160, true).map_err(|e| format!("Lesson title: {e}"))?;
         check_text(&self.instructions, 4000, false)?;
         if !(1..=64).contains(&self.exercises.len()) {
             return Err("A lesson must contain 1–64 exercises.".into());
         }
         let mut notation_bytes = 0;
+        let mut exercise_ids = HashSet::new();
         for (index, exercise) in self.exercises.iter().enumerate() {
             exercise
                 .validate()
                 .map_err(|error| format!("Exercise {}: {error}", index + 1))?;
+            if !exercise_ids.insert(exercise.recording_id(index)) {
+                return Err(format!("Exercise {} has a duplicate ID.", index + 1));
+            }
             if let Some(Content::MusicXml { xml, .. }) = &exercise.content {
                 notation_bytes += xml.len();
             }
@@ -216,7 +236,20 @@ impl Lesson {
 }
 
 impl Exercise {
+    fn recording_id(&self, index: usize) -> String {
+        self.id.clone().unwrap_or_else(|| {
+            format!(
+                "e{}-{}",
+                index + 1,
+                capture::slugify(&self.title, "exercise")
+            )
+        })
+    }
+
     fn validate(&self) -> Result<(), String> {
+        if let Some(id) = &self.id {
+            capture::validate_slug(id)?;
+        }
         check_text(&self.title, 160, true)?;
         check_text(&self.instructions, 4000, false)?;
         if let Some(bpm) = self.tempo {
@@ -313,6 +346,21 @@ impl LessonSelection {
     pub fn current_exercise(&self) -> Option<&Exercise> {
         self.lesson.as_ref()?.exercises.get(self.exercise_index)
     }
+    pub fn exercise_recording(&self) -> Option<ExerciseLink> {
+        let lesson = self.lesson.as_ref()?;
+        let exercise = self
+            .current_exercise()
+            .filter(|exercise| exercise.recording)?;
+        Some(ExerciseLink {
+            lesson_id: lesson
+                .id
+                .clone()
+                .unwrap_or_else(|| capture::slugify(&lesson.title, "lesson")),
+            exercise_id: exercise.recording_id(self.exercise_index),
+            lesson_title: lesson.title.clone(),
+            exercise_title: exercise.title.clone(),
+        })
+    }
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -381,10 +429,12 @@ pub struct Snapshot {
     pub practice: PracticeState,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RecordingUpdate {
     pub active: bool,
     pub revision: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exercise_capture: Option<ExerciseCapture>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -395,6 +445,8 @@ pub struct Recording {
     pub metronome_at_start: Option<Metronome>,
     pub metronome_changes: Option<usize>,
     pub has_metadata: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exercise: Option<ExerciseLink>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

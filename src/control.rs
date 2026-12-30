@@ -7,15 +7,16 @@ use std::path::PathBuf;
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use pianissimo_domain::{Recorder, METERS, TEMPO_MAX, TEMPO_MIN};
+use pianissimo_domain::{CaptureCommand, Recorder, METERS, TEMPO_MAX, TEMPO_MIN};
 use serde_json::{json, Value};
 
+use crate::exercise_capture;
 use crate::metronome::{state_json, Command, Request};
 use crate::SHUTDOWN;
 
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(6);
 const IO_TIMEOUT: Duration = Duration::from_millis(500);
-const MAX_LINE: usize = 128;
+const MAX_LINE: usize = 2048;
 
 pub type Requests = Arc<Mutex<Option<mpsc::SyncSender<Request>>>>;
 pub type Observed = Arc<Mutex<Recorder>>;
@@ -41,7 +42,11 @@ pub struct Server {
 }
 
 impl Server {
-    pub fn start(requests: Requests, observed: Observed) -> io::Result<Self> {
+    pub fn start(
+        requests: Requests,
+        capture: mpsc::SyncSender<exercise_capture::Request>,
+        observed: Observed,
+    ) -> io::Result<Self> {
         let path = socket_path()?;
         let parent = path.parent().unwrap();
         DirBuilder::new()
@@ -83,7 +88,7 @@ impl Server {
                 while !SHUTDOWN.load(std::sync::atomic::Ordering::SeqCst) {
                     match listener.accept() {
                         Ok((stream, _)) => {
-                            let _ = serve(stream, &requests, &observed);
+                            let _ = serve(stream, &requests, &capture, &observed);
                         }
                         Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
                             std::thread::sleep(Duration::from_millis(20));
@@ -179,11 +184,28 @@ fn read_command(stream: &mut UnixStream) -> Result<String, String> {
     Err("command too long or incomplete".into())
 }
 
-fn serve(mut stream: UnixStream, requests: &Requests, observed: &Observed) -> io::Result<()> {
+fn serve(
+    mut stream: UnixStream,
+    requests: &Requests,
+    capture: &mpsc::SyncSender<exercise_capture::Request>,
+    observed: &Observed,
+) -> io::Result<()> {
     let line = read_command(&mut stream);
     stream.set_write_timeout(Some(IO_TIMEOUT))?;
     if line.as_deref().is_ok_and(|line| line == "observe") {
         return writeln!(stream, "{}", json!(&*observed.lock().unwrap()));
+    }
+    if let Some(payload) = line
+        .as_deref()
+        .ok()
+        .and_then(|line| line.strip_prefix("capture "))
+    {
+        let result = capture_command(capture, payload);
+        let reply = match result {
+            Ok(()) => json!({"ok": true}),
+            Err(message) => json!({"ok": false, "error": message}),
+        };
+        return writeln!(stream, "{reply}");
     }
     let result = line.and_then(|line| parse(&line)).and_then(|command| {
         let queue = requests
@@ -213,6 +235,26 @@ fn serve(mut stream: UnixStream, requests: &Requests, observed: &Observed) -> io
     };
     stream.set_write_timeout(Some(IO_TIMEOUT))?;
     writeln!(stream, "{reply}")
+}
+
+fn capture_command(
+    queue: &mpsc::SyncSender<exercise_capture::Request>,
+    payload: &str,
+) -> Result<(), String> {
+    let command: CaptureCommand = serde_json::from_str(payload)
+        .map_err(|error| format!("Invalid capture command: {error}"))?;
+    command.validate()?;
+    let (reply, response) = mpsc::channel();
+    queue
+        .try_send(exercise_capture::Request {
+            command,
+            reply,
+            deadline: Instant::now() + COMMAND_TIMEOUT,
+        })
+        .map_err(|_| "The recorder is busy or offline.")?;
+    response
+        .recv_timeout(COMMAND_TIMEOUT)
+        .map_err(|_| "The capture command timed out.")?
 }
 
 pub fn cli(args: &[String]) -> Result<(), String> {

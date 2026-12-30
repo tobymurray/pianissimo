@@ -5,7 +5,7 @@ use std::{
 };
 
 use midly::{MetaMessage, Smf, Timing, TrackEventKind};
-use pianissimo_domain::{Metronome, Recording};
+use pianissimo_domain::{date_directory, ExerciseLink, Metronome, Recording, RecordingId};
 use serde::Deserialize;
 
 const RECENT: usize = 30;
@@ -17,13 +17,18 @@ struct Sidecar {
     version: u32,
     recording_started_at: String,
     elapsed_us: u64,
+    exercise: Option<ExerciseLink>,
     metronome_at_start: Option<Metronome>,
     #[serde(default)]
     metronome_changes: Vec<serde::de::IgnoredAny>,
 }
 
 pub fn list(root: &Path) -> io::Result<Vec<Recording>> {
-    let years = match directory(root, |name| digits(name, 4), true) {
+    let years = match directory(
+        root,
+        |name| name.len() == 4 && name.bytes().all(|byte| byte.is_ascii_digit()),
+        true,
+    ) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         other => other?,
     };
@@ -31,7 +36,7 @@ pub fn list(root: &Path) -> io::Result<Vec<Recording>> {
     for (year, year_path) in years {
         let days = directory(
             &year_path,
-            |day| day.starts_with(&year) && valid_day(day),
+            |day| day.starts_with(&year) && date_directory(day),
             true,
         )?;
         for (day, day_path) in days {
@@ -39,7 +44,8 @@ pub fn list(root: &Path) -> io::Result<Vec<Recording>> {
                 &day_path,
                 |file| {
                     file.strip_suffix(".mid")
-                        .is_some_and(|id| valid_id(id) && id.starts_with(&day))
+                        .and_then(RecordingId::parse)
+                        .is_some_and(|id| id.date() == day)
                 },
                 false,
             )?;
@@ -65,8 +71,22 @@ pub fn list(root: &Path) -> io::Result<Vec<Recording>> {
                 let metronome_changes = sidecar
                     .as_ref()
                     .map(|sidecar| sidecar.metronome_changes.len());
+                let exercise = sidecar
+                    .as_ref()
+                    .and_then(|sidecar| sidecar.exercise.clone())
+                    .or_else(|| {
+                        RecordingId::parse(id)?
+                            .exercise
+                            .map(|(lesson, exercise)| ExerciseLink {
+                                lesson_id: lesson.into(),
+                                lesson_title: lesson.into(),
+                                exercise_id: exercise.into(),
+                                exercise_title: exercise.into(),
+                            })
+                    });
                 recent.push(Recording {
                     id: id.into(),
+                    exercise,
                     recorded_at,
                     duration_ms,
                     metronome_at_start: sidecar.and_then(|sidecar| sidecar.metronome_at_start),
@@ -98,42 +118,19 @@ fn directory(
             entries.push((name.to_string(), entry.path()));
         }
     }
-    entries.sort_unstable_by(|(a, _), (b, _)| {
-        // Whole-second stems sort by time. Numbered collisions sort newest first.
-        let key = |value: &str| {
-            value
-                .get(20..)
-                .and_then(|tail| tail.strip_suffix(".mid"))
-                .and_then(|suffix| suffix.parse::<u32>().ok())
-                .unwrap_or(0)
-        };
-        let length = if folders { usize::MAX } else { 19 };
-        b[..b.len().min(length)]
-            .cmp(&a[..a.len().min(length)])
-            .then_with(|| key(b).cmp(&key(a)))
-    });
+    if folders {
+        entries.sort_unstable_by(|(a, _), (b, _)| b.cmp(a));
+    } else {
+        entries.sort_unstable_by(|(a, _), (b, _)| {
+            let a_id = RecordingId::parse(a.trim_end_matches(".mid")).unwrap();
+            let b_id = RecordingId::parse(b.trim_end_matches(".mid")).unwrap();
+            b_id.timestamp
+                .cmp(a_id.timestamp)
+                .then_with(|| b_id.sequence.cmp(&a_id.sequence))
+                .then_with(|| b.cmp(a))
+        });
+    }
     Ok(entries)
-}
-
-fn digits(value: &str, count: usize) -> bool {
-    value.len() == count && value.bytes().all(|byte| byte.is_ascii_digit())
-}
-
-fn valid_day(day: &str) -> bool {
-    let mut parts = day.split('-');
-    matches!((parts.next(), parts.next(), parts.next(), parts.next()),
-        (Some(y), Some(m), Some(d), None) if digits(y, 4) && digits(m, 2) && digits(d, 2))
-}
-
-fn valid_id(id: &str) -> bool {
-    let Some((day, time)) = id.split_once('_') else {
-        return false;
-    };
-    let mut parts = time.split('-');
-    valid_day(day)
-        && matches!((parts.next(), parts.next(), parts.next(), parts.next(), parts.next()),
-        (Some(h), Some(m), Some(s), suffix, None) if digits(h, 2) && digits(m, 2)
-            && digits(s, 2) && suffix.is_none_or(|value| (1..=10).any(|n| digits(value, n))))
 }
 
 fn plain_file(path: &Path) -> bool {
@@ -141,10 +138,8 @@ fn plain_file(path: &Path) -> bool {
 }
 
 pub fn download_path(root: &Path, id: &str, metadata: bool) -> Option<PathBuf> {
-    if !valid_id(id) {
-        return None;
-    }
-    let day = root.join(&id[..4]).join(&id[..10]);
+    let date = RecordingId::parse(id)?.date();
+    let day = root.join(&date[..4]).join(date);
     if ![&day, &day.parent()?.to_path_buf()]
         .into_iter()
         .all(|path| fs::symlink_metadata(path).is_ok_and(|entry| entry.is_dir()))

@@ -17,8 +17,8 @@ use axum::{
     Json, Router,
 };
 use pianissimo_domain::{
-    ApiError, EventFrame, Lesson, LessonSelection, MetronomeCommand, PracticeAction, API,
-    LESSON_LIMIT,
+    ApiError, CaptureCommand, EventFrame, Lesson, LessonSelection, MetronomeCommand,
+    PracticeAction, API, LESSON_LIMIT,
 };
 use serde::Deserialize;
 use tokio::{
@@ -85,6 +85,7 @@ pub fn router(app: App, assets: &Path, access: Access) -> Router {
         .route("/lesson/navigation", post(navigate))
         .route("/practice", get(practice_status).post(practice))
         .route("/recordings", get(list_recordings))
+        .route("/recordings/capture", post(capture))
         .route("/recordings/{id}/{kind}", get(download_recording))
         .fallback(|| async { StatusCode::NOT_FOUND })
         .layer(DefaultBodyLimit::max(LESSON_LIMIT))
@@ -345,6 +346,35 @@ async fn practice(
     let snapshot = model.practice.snapshot(now);
     model.publish(pianissimo_domain::Event::Practice(snapshot.clone()));
     Ok(Json(snapshot))
+}
+
+async fn capture(State(app): State<App>, body: CheckedJson<CaptureCommand>) -> Result<StatusCode> {
+    let command = parse(body)?;
+    command.validate().map_err(invalid)?;
+    let _command = app.command_lock.try_lock().map_err(|_| {
+        Failure(
+            StatusCode::CONFLICT,
+            "A piano command is already in progress.".into(),
+        )
+    })?;
+    let _instrument = app.instrument_lock.lock().await;
+    if let CaptureCommand::Start { exercise } = &command {
+        if app.model().selection.exercise_recording().as_ref() != Some(exercise) {
+            return Err(Failure(
+                StatusCode::CONFLICT,
+                "This exercise is no longer selected for recording.".into(),
+            ));
+        }
+    }
+    let result = instrument::capture(&app.daemon, &command).await;
+    if let Ok(observed) = instrument::observe(&app.daemon).await {
+        app.model().observe_recorder(observed);
+    }
+    if let Err(message) = result {
+        app.failed("capture", &message);
+        return Err(Failure(StatusCode::SERVICE_UNAVAILABLE, message));
+    }
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn list_recordings(

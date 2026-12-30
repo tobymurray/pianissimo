@@ -1,6 +1,6 @@
 use std::{io, path::Path, time::Duration};
 
-use pianissimo_domain::{MetronomeCommand, Recorder};
+use pianissimo_domain::{CaptureCommand, MetronomeCommand, Recorder};
 use serde::Deserialize;
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
@@ -63,4 +63,9 @@ pub async fn apply(path: &Path, command: MetronomeCommand) -> Result<(), String>
         }
     };
     send(path, &command).await
+}
+
+pub async fn capture(path: &Path, command: &CaptureCommand) -> Result<(), String> {
+    let payload = serde_json::to_string(command).map_err(|error| error.to_string())?;
+    send(path, &format!("capture {payload}")).await
 }

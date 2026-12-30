@@ -9,6 +9,7 @@ use midly::{
 };
 
 use crate::{log, practice::Timeline};
+use pianissimo_domain::ExerciseLink;
 
 pub struct Take {
     pub start: Instant,
@@ -218,6 +219,17 @@ impl Recorder {
         Toggle::None
     }
 
+    pub fn start_capture(&mut self, now: Instant) -> Result<Toggle, String> {
+        if self.recording {
+            return Err("The piano is already recording.".into());
+        }
+        self.low_since = None;
+        self.low_buf = None;
+        self.high_since = None;
+        self.start(now);
+        Ok(Toggle::Started)
+    }
+
     fn start(&mut self, now: Instant) {
         self.recording = true;
         self.events.clear();
@@ -287,6 +299,7 @@ pub fn save(
     rec_dir: &Path,
     mut take: Take,
     practice: Option<Timeline>,
+    exercise: Option<&ExerciseLink>,
 ) -> std::io::Result<PathBuf> {
     let start_wall = take.start_wall.datetime();
     let mut events = std::mem::take(&mut take.events);
@@ -351,6 +364,10 @@ pub fn save(
             } else {
                 format!("{stem}-{suffix}")
             };
+            let name = match exercise {
+                Some(link) => format!("{name}__{}__{}", link.lesson_id, link.exercise_id),
+                None => name,
+            };
             let path = folder.join(format!("{name}.mid"));
             let staging = folder.join(format!(".pianissimo-{name}.mid.tmp"));
             if path.exists() || path.with_extension("json").exists() {
@@ -376,7 +393,11 @@ pub fn save(
             let temporary = staging.with_extension("json.tmp");
             let result = (|| {
                 let file = std::fs::File::create(&temporary)?;
-                serde_json::to_writer_pretty(file, &practice.json(&take, t0))?;
+                let mut metadata = practice.json(&take, t0);
+                if let Some(exercise) = exercise {
+                    metadata["exercise"] = serde_json::to_value(exercise)?;
+                }
+                serde_json::to_writer_pretty(file, &metadata)?;
                 std::fs::rename(&temporary, &target)
             })();
             match result {
@@ -453,6 +474,7 @@ mod tests {
                 events: Vec::new(),
             },
             None,
+            None,
         )
         .unwrap();
         let contents = std::fs::read(&path).unwrap();
@@ -522,7 +544,7 @@ mod tests {
         let Toggle::Stopped(take) = rec.poll_gesture(at(2300)) else {
             panic!("take expected")
         };
-        let path = save(&rec_dir, take, practice.stop()).unwrap();
+        let path = save(&rec_dir, take, practice.stop(), None).unwrap();
         let bytes = std::fs::read(&path).unwrap();
         let smf = Smf::parse(&bytes).unwrap();
         let track = &smf.tracks[0];

@@ -102,10 +102,12 @@ impl Model {
         }
         if previous.recording != next.recording
             || previous.recordings_revision != next.recordings_revision
+            || previous.exercise_capture != next.exercise_capture
         {
             self.publish(Event::Recording(RecordingUpdate {
                 active: next.recording,
                 revision: next.recordings_revision,
+                exercise_capture: next.exercise_capture,
             }));
         }
     }

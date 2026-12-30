@@ -15,7 +15,9 @@
       },
       "tempo": 80,
       "meter": "4/4",
-      "repetitions": 5
+      "repetitions": 5,
+      "id": "g-major-scale",
+      "recording": true
     },
     {
       "title": "Four steady beats",
@@ -27,7 +29,9 @@
       },
       "tempo": 60,
       "meter": "4/4",
-      "repetitions": 3
+      "repetitions": 3,
+      "id": "four-steady-beats",
+      "recording": true
     },
     {
       "title": "Chord changes",
@@ -43,7 +47,10 @@
       },
       "tempo": 72,
       "meter": "4/4",
-      "repetitions": 4
+      "repetitions": 4,
+      "id": "chord-changes",
+      "recording": true
     }
-  ]
+  ],
+  "id": "warm-up"
 }

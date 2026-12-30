@@ -64,9 +64,10 @@ def run(binary, directory, web_binary=None, assets=None):
         url = address[0] + "/api/v1"
         wait_for(lambda: api("/state")["recorder"]["piano"]["status"] == "ready")
 
-    def api(path, body=None):
+    def api(path, body=None, method=None):
         data = None if body is None else json.dumps(body).encode()
-        req = urllib.request.Request(url + path, data=data, headers={"Content-Type": "application/json"})
+        req = urllib.request.Request(url + path, data=data, method=method,
+                                     headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=10) as response:
             return json.load(response) if response.status != 204 else None
 
@@ -165,6 +166,38 @@ def run(binary, directory, web_binary=None, assets=None):
         wait_for(lambda: (recordings / ".trash" / midi.name).exists())
         assert (recordings / ".trash" / midi.with_suffix(".json").name).exists()
         assert not midi.exists() and not midi.with_suffix(".json").exists()
+        if web_binary:
+            lesson = {"schema_version": 1, "title": "Hardware test", "id": "hardware-test",
+                      "exercises": [{"title": "Even pulse", "id": "even-pulse", "recording": True}]}
+            api("/lesson", lesson, method="PUT")
+            capture_url = "/recordings/capture"
+            exercise = {"lesson_id": "hardware-test", "exercise_id": "even-pulse",
+                        "lesson_title": "Hardware test", "exercise_title": "Even pulse"}
+
+            def record_exercise():
+                api(capture_url, {"action": "start", "exercise": exercise})
+                assert api("/state")["recorder"]["exercise_capture"]["status"] == "recording"
+                play(port, "exercise", [(0, b"\x90\x40\x50"), (28, b"\x80\x40\x00")])
+                api(capture_url, {"action": "stop", "exercise": exercise})
+                saved = api("/state")["recorder"]["exercise_capture"]
+                assert saved["status"] == "saved" and saved["exercise"] == exercise
+                assert saved["id"].endswith("__hardware-test__even-pulse")
+                assert api(f"/recordings/{saved['id']}/metadata")["exercise"] == exercise
+                return saved["id"]
+
+            kept_by_default = record_exercise()
+            stop(web)
+            start_web()
+            assert api("/state")["recorder"]["exercise_capture"]["id"] == kept_by_default
+            discarded = record_exercise()
+            api(capture_url, {"action": "discard", "id": discarded})
+            assert (recordings / ".trash" / f"{discarded}.mid").exists()
+            assert (recordings / ".trash" / f"{discarded}.json").exists()
+            explicitly_kept = record_exercise()
+            api(capture_url, {"action": "keep", "id": explicitly_kept})
+            assert "exercise_capture" not in api("/state")["recorder"]
+            assert {take["id"] for take in api("/recordings")} == {kept_by_default, explicitly_kept}
+            print("PASS: linked exercise capture, default keep, review after web restart, explicit keep, paired discard")
         stop(daemon)
         daemon = start()
         restarted = wait_for(status)
