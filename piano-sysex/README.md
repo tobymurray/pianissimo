@@ -8,15 +8,7 @@ The core is stable Rust, `no_std`, allocation-free and dependency-free.
 It borrows DT1 data from the input and writes outbound frames into your
 buffers. The `midir` examples are development targets.
 
-## Use from another crate
-
-Until publication, add a path dependency. From Pianissimo's workspace root,
-with this crate checked out as the `piano-sysex` subdirectory:
-
-```toml
-[dependencies]
-piano-sysex = { path = "piano-sysex" }
-```
+## FP-10 control
 
 First send the Universal Identity Request, decode the reply with
 `Identity::decode`, and send the RQ1 from `fp10::setup_query`. Pass the
