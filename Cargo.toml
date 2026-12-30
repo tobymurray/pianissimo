@@ -2,12 +2,14 @@
 name = "pianissimo"
 version = "0.1.0"
 edition = "2021"
+default-run = "pianissimo"
 description = "Auto-record MIDI from a Roland FP-10, toggled from the piano's lowest key"
 
 [dependencies]
 midir = "0.11.2"
 midly = "0.5"
 jiff = "1.1.1"
+serde_json = "1.0.157"
 
 [profile.release]
 opt-level = 2

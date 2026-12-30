@@ -31,7 +31,11 @@ Recordings land in:
 
 | Path | Purpose |
 |------|---------|
-| `src/main.rs` | the daemon |
+| `src/main.rs` | daemon lifecycle and reconnection |
+| `src/midi.rs`, `src/roland.rs` | ALSA transport and FP-10 SysEx framing |
+| `src/recording.rs`, `src/practice.rs` | recording gestures, MIDI files, and practice sidecars |
+| `src/metronome.rs`, `src/control.rs` | metronome control and local socket/CLI |
+| `src/bin/fp10-probe.rs` | standalone USB MIDI diagnostic |
 | `.cargo/config.toml` | default build target = Pi (aarch64) + cross linker |
 | `sysroot/` | aarch64 `libasound` vendored from the Pi (for cross-linking) |
 | `build.sh` | cross-compile (sets the pkg-config shim env) |
@@ -70,6 +74,8 @@ ALSA major version changes.
 | `PIANISSIMO_HOLD_SECONDS` | `3.0` | how long to hold a gesture key |
 | `PIANISSIMO_DELETE_WINDOW_SECONDS` | `60.0` | how soon after saving a take it can still be deleted |
 | `PIANISSIMO_REC_DIR` | `~/recordings` | output directory |
+| `PIANISSIMO_MIDI_LOCK` | `/tmp/roland-fp10-midi.lock` | advisory lock shared with USB diagnostics |
+| `PIANISSIMO_SOCKET` | `~/.local/state/pianissimo/metronome.sock` | absolute local socket path, shared by daemon and CLI |
 
 ## Operating it on the Pi
 
@@ -78,6 +84,58 @@ systemctl status pianissimo         # is it running / connected?
 journalctl -u pianissimo -f         # live log (START/STOP lines)
 ls ~/recordings/$(date +%Y)/$(date +%Y-%m-%d)/
 ```
+
+## FP-10 metronome
+
+Run these commands as the service user on the Pi. The FP-10 plays its own
+metronome, including while Pianissimo is recording.
+
+```sh
+pianissimo metronome status
+pianissimo metronome start
+pianissimo metronome stop
+pianissimo metronome toggle
+pianissimo metronome tempo 85
+pianissimo metronome tempo +5
+pianissimo metronome tempo -5
+pianissimo metronome beat 4/4
+pianissimo metronome volume 5
+```
+
+Replies are JSON with running state, BPM, tempo unit, meter, volume (1–10),
+and downbeat accent. BPM uses the piano's unit for its current meter. For
+example, 4/4 uses quarter notes and 6/8 uses dotted quarters. A meter change
+can change the reported BPM. Commands check the actual USB MIDI state and
+return a nonzero exit status with details if they cannot verify an operation.
+Pianissimo polls the piano roughly twice per second to pick up physical
+controls. An unsupported instrument or absent piano returns an error while
+the recording service continues to run.
+
+The owner-only Unix socket also accepts these commands without the
+`pianissimo metronome` prefix. Send one newline-terminated UTF-8 command per
+connection. The daemon sends one JSON line containing `ok` and either
+`state` or `error`, then closes the connection. When overriding the socket
+path, use a directory writable only by the service account.
+
+### Practice sidecars
+
+Each take has a sibling `.json` file with schema `version: 1`. It contains
+UTC start and stop timestamps, elapsed microseconds, and the most recently
+observed metronome state at recording start. Changes include their UTC
+observation timestamp, their microsecond offset from recording start, and
+the observed state. A `null` state marks an unavailable observation.
+
+`midi_zero_offset_us` is the elapsed time from recording start to MIDI tick
+zero after leading silence is trimmed. Subtract it from a change offset to
+place the observation on the trimmed timeline. These are observation
+timestamps rather than beat-phase measurements. MIDI still uses its original
+fixed-tempo timebase, independently of the metronome's BPM.
+
+The delete gesture moves both files to `.trash/`. Backup includes sidecars
+and rendering continues to consume only the MIDI files.
+
+See the USB diagnostics, instrument mapping, and test procedure in
+[FP-10 protocol notes](docs/fp10-protocol.md).
 
 ## Backup + audio rendering (on the PC, on demand)
 

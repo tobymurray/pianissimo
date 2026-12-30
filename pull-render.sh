@@ -23,13 +23,14 @@ MP3_BITRATE="${PIANISSIMO_MP3_BITRATE:-320k}"      # shareable MP3 bitrate ("" d
 mkdir -p "$LIB"
 
 echo "==> Syncing recordings from $PI_HOST  ->  $LIB   (backup)"
-# Mirror only .mid, preserving the YYYY/MM-DD tree. --delete removes local takes
+# Mirror .mid takes and .json practice sidecars, preserving the YYYY/MM-DD tree. --delete removes local takes
 # that were deleted on the Pi; local .flac are excluded so they're protected
 # from --delete (orphans are pruned below). The Pi's .trash is skipped.
-rsync -a --delete --prune-empty-dirs \
+rsync -a --delete --prune-empty-dirs --exclude='.pianissimo-*.tmp' \
   -f '- .trash/' \
   -f '+ */' \
   -f '+ *.mid' \
+  -f '+ *.json' \
   -f '- *' \
   "$PI_HOST:$REMOTE_DIR" "$LIB/"
 
