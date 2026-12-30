@@ -1,4 +1,4 @@
-use roland_piano::{
+use piano_sysex::{
     Error,
     fp10::{self, Fp10, Meter, NoteUnit, RunningAction, Sound, Tempo, Update, Volume},
     protocol::{Address, Data, Identity, Message},
@@ -44,7 +44,7 @@ fn identifies_by_setup_and_family() {
     let mut incorrect_setup = fixture("setup");
     incorrect_setup[12] = b'D';
     let checksum = incorrect_setup.len() - 2;
-    incorrect_setup[checksum] = roland_piano::protocol::checksum(&incorrect_setup[8..checksum]);
+    incorrect_setup[checksum] = piano_sysex::protocol::checksum(&incorrect_setup[8..checksum]);
     assert!(matches!(
         Fp10::identify(identity, &incorrect_setup),
         Err(Error::UnsupportedInstrument)

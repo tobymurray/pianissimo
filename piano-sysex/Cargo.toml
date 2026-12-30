@@ -1,0 +1,14 @@
+[package]
+name = "piano-sysex"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Unofficial Rust library for Roland piano control over MIDI SysEx. Hardware-tested on the Roland FP-10 over USB."
+license = "MIT"
+readme = "README.md"
+documentation = "https://docs.rs/piano-sysex"
+keywords = ["midi", "sysex", "roland", "piano", "fp10"]
+categories = ["multimedia", "no-std", "embedded"]
+
+[dev-dependencies]
+midir = "0.11"

@@ -1,6 +1,6 @@
 //! FP-10 USB diagnostics using midir. See the package README for usage.
 use midir::{Ignore, MidiInput, MidiInputConnection, MidiOutput, MidiOutputConnection};
-use roland_piano::{
+use piano_sysex::{
     Error,
     fp10::{
         self, Dashboard, Fp10, Meter, Playback, Read, RunningAction, Settings, Sound, Tempo,
@@ -29,9 +29,9 @@ struct Midi {
 impl Midi {
     fn open() -> Result<Self> {
         let search = std::env::var("ROLAND_MIDI_PORT").unwrap_or_else(|_| "Roland".into());
-        let mut input = MidiInput::new("roland-piano-in")?;
+        let mut input = MidiInput::new("piano-sysex-in")?;
         input.ignore(Ignore::None);
-        let output = MidiOutput::new("roland-piano-out")?;
+        let output = MidiOutput::new("piano-sysex-out")?;
         let input_ports: Vec<_> = input
             .ports()
             .into_iter()
@@ -58,7 +58,7 @@ impl Midi {
         let (sender, messages) = mpsc::sync_channel(256);
         let input = input.connect(
             input_port,
-            "roland-piano-in",
+            "piano-sysex-in",
             move |_, msg, _| {
                 if msg.first() == Some(&0xf0) {
                     let _ = sender.try_send(msg.to_vec());
@@ -66,7 +66,7 @@ impl Midi {
             },
             (),
         )?;
-        let output = output.connect(output_port, "roland-piano-out")?;
+        let output = output.connect(output_port, "piano-sysex-out")?;
         Ok(Self {
             _input: input,
             output,

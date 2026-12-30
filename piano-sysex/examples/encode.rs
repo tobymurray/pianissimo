@@ -1,5 +1,5 @@
 //! Construct and parse an FP-10 RQ1 without a MIDI backend.
-use roland_piano::{
+use piano_sysex::{
     Error,
     protocol::{Address, Codec, Message, Request, identity_request},
 };

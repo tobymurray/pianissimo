@@ -1,18 +1,18 @@
-name: roland-piano
+name: piano-sysex
 
 on:
   push:
     paths:
-      - "roland-piano/**"
-      - ".github/workflows/roland-piano.yml"
+      - "piano-sysex/**"
+      - ".github/workflows/piano-sysex.yml"
   pull_request:
     paths:
-      - "roland-piano/**"
-      - ".github/workflows/roland-piano.yml"
+      - "piano-sysex/**"
+      - ".github/workflows/piano-sysex.yml"
 
 defaults:
   run:
-    working-directory: roland-piano
+    working-directory: piano-sysex
 
 jobs:
   test:

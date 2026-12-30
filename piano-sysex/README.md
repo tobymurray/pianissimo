@@ -1,4 +1,4 @@
-# roland-piano
+# piano-sysex
 
 Unofficial Rust library for Roland digital piano control over MIDI SysEx.
 The initial profile is the **Roland FP-10 over USB MIDI**, tested on a
@@ -11,11 +11,11 @@ buffers. The `midir` examples are development targets.
 ## Use from another crate
 
 Until publication, add a path dependency. From Pianissimo's workspace root,
-with this crate checked out as the `roland-piano` subdirectory:
+with this crate checked out as the `piano-sysex` subdirectory:
 
 ```toml
 [dependencies]
-roland-piano = { path = "roland-piano" }
+piano-sysex = { path = "piano-sysex" }
 ```
 
 First send the Universal Identity Request, decode the reply with
@@ -24,7 +24,7 @@ identity and resulting DT1 frame to `Fp10::identify`. It checks both
 identifiers before returning the FP-10 codec.
 
 ```rust
-use roland_piano::{
+use piano_sysex::{
     Error,
     fp10,
     protocol::{Codec, Message},

@@ -408,7 +408,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "roland-piano"
+name = "piano-sysex"
 version = "0.1.0"
 dependencies = [
  "midir",

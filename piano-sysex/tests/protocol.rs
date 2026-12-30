@@ -1,4 +1,4 @@
-use roland_piano::{
+use piano_sysex::{
     Error,
     protocol::{Address, Codec, Data, Identity, Message, Request, checksum, decode_u7, encode_u7},
 };

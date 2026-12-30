@@ -6,7 +6,7 @@
 //! The [FP-10 profile](fp10) describes its USB MIDI control surface.
 //!
 //! ```
-//! use roland_piano::{Error, fp10, protocol::{Codec, Message}};
+//! use piano_sysex::{Error, fp10, protocol::{Codec, Message}};
 //!
 //! let codec = Codec::<4>::new(0x10, &[0, 0, 0, 0x28])?;
 //! let request = Message::Request(fp10::read_running().request());
