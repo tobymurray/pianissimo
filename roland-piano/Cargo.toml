@@ -1,0 +1,14 @@
+[package]
+name = "roland-piano"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Transport-independent Roland piano SysEx and FP-10 metronome control"
+license = "MIT"
+readme = "README.md"
+documentation = "https://docs.rs/roland-piano"
+keywords = ["midi", "sysex", "roland", "piano", "no-std"]
+categories = ["multimedia", "no-std", "embedded"]
+
+[dev-dependencies]
+midir = "0.11"
