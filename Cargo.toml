@@ -8,6 +8,7 @@ description = "Auto-record MIDI from a Roland FP-10, toggled from the piano's lo
 [dependencies]
 midir = "0.11.2"
 midly = "0.5"
+piano-sysex = "0.1.0"
 jiff = "1.1.1"
 serde_json = "1.0.157"
 

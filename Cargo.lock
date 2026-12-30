@@ -443,8 +443,15 @@ dependencies = [
  "jiff",
  "midir",
  "midly",
+ "piano-sysex",
  "serde_json",
 ]
+
+[[package]]
+name = "piano-sysex"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4831ef1d452cf5fce1f7d411ae5abc2c05d1bcd56bb8eba992f9be743c1776f6"
 
 [[package]]
 name = "pin-project-lite"

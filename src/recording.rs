@@ -477,12 +477,12 @@ mod tests {
         let at = |ms| t + Duration::from_millis(ms);
         let mut rec = Recorder::new(21, 108, Duration::from_millis(300));
         let mut practice = crate::practice::Practice::default();
-        let state = pianissimo::roland::State {
+        let state = crate::metronome::State {
             running: false,
             bpm: 85,
-            tempo_unit: "quarter",
-            beat: "4/4",
-            volume: 5,
+            tempo_unit: piano_sysex::fp10::NoteUnit::Quarter,
+            beat: piano_sysex::fp10::Meter::new(4, 4).unwrap(),
+            volume: piano_sysex::fp10::Volume::new(5).unwrap(),
             accented: true,
         };
         practice.observe(Some(state));
@@ -508,12 +508,14 @@ mod tests {
             },
         );
         rec.handle(at(800), 0, note_on(60));
-        assert!(parse(&pianissimo::roland::write(pianissimo::roland::TOGGLE, &[0])).is_none());
-        practice.observe(Some(pianissimo::roland::State {
+        assert!(
+            parse(&[0xf0, 0x41, 0x10, 0, 0, 0, 0x28, 0x12, 1, 0, 5, 9, 0, 0x71, 0xf7]).is_none()
+        );
+        practice.observe(Some(crate::metronome::State {
             running: true,
             ..state
         }));
-        practice.observe(Some(pianissimo::roland::State {
+        practice.observe(Some(crate::metronome::State {
             running: true,
             ..state
         }));

@@ -32,7 +32,7 @@ Recordings land in:
 | Path | Purpose |
 |------|---------|
 | `src/main.rs` | daemon lifecycle and reconnection |
-| `src/midi.rs`, `src/roland.rs` | ALSA transport and FP-10 SysEx framing |
+| `src/midi.rs` | ALSA transport for recording and FP-10 SysEx |
 | `src/recording.rs`, `src/practice.rs` | recording gestures, MIDI files, and practice sidecars |
 | `src/metronome.rs`, `src/control.rs` | metronome control and local socket/CLI |
 | `src/bin/fp10-probe.rs` | standalone USB MIDI diagnostic |
@@ -88,7 +88,9 @@ ls ~/recordings/$(date +%Y)/$(date +%Y-%m-%d)/
 ## FP-10 metronome
 
 Run these commands as the service user on the Pi. The FP-10 plays its own
-metronome, including while Pianissimo is recording.
+metronome, including while Pianissimo is recording. The daemon uses the
+`piano-sysex` crate for FP-10 identity, SysEx framing, and metronome commands.
+[Crate on crates.io](https://crates.io/crates/piano-sysex)
 
 ```sh
 pianissimo metronome status
@@ -103,9 +105,9 @@ pianissimo metronome volume 5
 ```
 
 Replies are JSON with running state, BPM, tempo unit, meter, volume (1–10),
-and downbeat accent. BPM uses the piano's unit for its current meter. For
-example, 4/4 uses quarter notes and 6/8 uses dotted quarters. A meter change
-can change the reported BPM. Commands check the actual USB MIDI state and
+and downbeat accent. Tempo commands accept 10–500 BPM in the piano's unit
+for its current meter. For example, 4/4 uses quarter notes and 6/8 uses
+dotted quarters. A meter change can change the reported BPM. Commands check the actual USB MIDI state and
 return a nonzero exit status with details if they cannot verify an operation.
 Pianissimo polls the piano roughly twice per second to pick up physical
 controls. An unsupported instrument or absent piano returns an error while
