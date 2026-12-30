@@ -89,21 +89,15 @@ pub fn Practice(live: Live, metronome_pending: RwSignal<bool>) -> impl IntoView 
             error,
         )
     };
-    let has_lesson = Memo::new(move |_| live.selection.with(|s| s.lesson.is_some()));
     view! {
-        <div class="view-heading">
-            <h1>"Practice"</h1>
-            <span class="lesson-name">{move || live.selection.with(|s| s.lesson.as_ref().map(|lesson| lesson.title.clone()))}</span>
-        </div>
         <div class="practice-layout">
-            <div>
+            <div class="practice-workspace">
                 {move || {
                     let selection = live.selection.get();
                     let Some(lesson) = selection.lesson else {
                         return view! {
-                            <section class="panel exercise">
-                                <h2>{move || if live.connected.get() { "No lesson loaded" } else { "Connecting…" }}</h2>
-                                <p>"Lessons sent to Pianissimo appear here."</p>
+                            <section class="exercise">
+                                <h1>{move || if live.connected.get() { "No lesson loaded" } else { "Connecting…" }}</h1>
                             </section>
                         }.into_any();
                     };
@@ -126,38 +120,54 @@ pub fn Practice(live: Live, metronome_pending: RwSignal<bool>) -> impl IntoView 
                         metronome::send(live, metronome_pending, command);
                     };
                     view! {
-                        <section class="panel exercise">
-                            <div class="exercise-heading">
-                                <span class="exercise-position">{format!("Exercise {} of {count}", index + 1)}</span>
-                                <div class="exercise-navigation">
-                                    <button disabled=move || practice_disabled() || index == 0 on:click=move |_| next("previous")>"← Previous"</button>
-                                    <button disabled={move || practice_disabled() || index + 1 >= count} on:click=move |_| next("next")>"Next →"</button>
+                        <section class="exercise">
+                            <header>
+                                <div class="lesson-line">
+                                    <span class="lesson-name">{lesson.title}</span>
+                                    <PracticeClocks live />
                                 </div>
-                            </div>
-                            <h2>{exercise.title}</h2>
-                            {(!lesson.instructions.is_empty()).then(|| view! { <p class="lesson-instructions">{lesson.instructions}</p> })}
-                            {(!exercise.instructions.is_empty()).then(|| view! { <p class="instructions">{exercise.instructions}</p> })}
-                            {exercise.content.map(exercise_content)}
-                            <div class="exercise-target">
-                                {tempo.map(|bpm| view! { <span><strong>{bpm}</strong>" BPM target"</span> })}
-                                {exercise.meter.map(|meter| view! { <span><strong>{meter}</strong>" meter"</span> })}
-                                {unsupported_meter.then(|| view! { <span>"Meter unavailable on FP-10"</span> })}
-                                {if has_target {
+                                <div class="exercise-heading">
+                                    <h1>{exercise.title}</h1>
+                                    <div class="exercise-navigation" role="group" aria-label="Exercise navigation">
+                                        <button aria-label="Previous exercise"
+                                            disabled=move || practice_disabled() || index == 0
+                                            on:click=move |_| next("previous")>"←"</button>
+                                        <span class="exercise-position" aria-label=format!("Exercise {} of {count}", index + 1)>
+                                            {format!("{} / {count}", index + 1)}
+                                        </span>
+                                        <button aria-label="Next exercise"
+                                            disabled={move || practice_disabled() || index + 1 >= count}
+                                            on:click=move |_| next("next")>"→"</button>
+                                    </div>
+                                </div>
+                                {if tempo.is_some() || exercise.meter.is_some() {
                                     view! {
-                                        <button disabled=move || !live.connected.get() || metronome_pending.get()
-                                            || live.recorder.with(|r| r.piano.metronome().is_none())
-                                            on:click=apply_target>"Set metronome"</button>
+                                        <div class="exercise-target">
+                                            {tempo.map(|bpm| view! { <span><strong>{bpm}</strong>" BPM"</span> })}
+                                            {exercise.meter.map(|meter| view! { <span><strong>{meter}</strong>" meter"</span> })}
+                                            {unsupported_meter.then(|| view! { <span>"Meter unavailable on FP-10"</span> })}
+                                            {if has_target {
+                                                view! {
+                                                    <button class="quiet-button" disabled=move || !live.connected.get() || metronome_pending.get()
+                                                        || live.recorder.with(|r| r.piano.metronome().is_none())
+                                                        on:click=apply_target>"Set metronome"</button>
+                                                }.into_any()
+                                            } else {
+                                                ().into_any()
+                                            }}
+                                        </div>
                                     }.into_any()
                                 } else {
                                     ().into_any()
                                 }}
-                            </div>
+                            </header>
+                            {(!lesson.instructions.is_empty()).then(|| view! { <p class="lesson-instructions">{lesson.instructions}</p> })}
+                            {(!exercise.instructions.is_empty()).then(|| view! { <p class="instructions">{exercise.instructions}</p> })}
+                            {exercise.content.map(exercise_content)}
+                            <SessionControls live pending error />
                         </section>
                     }.into_any()
                 }}
-                <Show when=move || has_lesson.get()>
-                    <Session live pending error />
-                </Show>
                 <div class="practice-feedback" role="status">{move || error.get()}</div>
             </div>
             <metronome::Metronome live pending=metronome_pending compact=true />
@@ -166,7 +176,7 @@ pub fn Practice(live: Live, metronome_pending: RwSignal<bool>) -> impl IntoView 
 }
 
 #[component]
-fn Session(live: Live, pending: RwSignal<bool>, error: RwSignal<Option<String>>) -> impl IntoView {
+fn PracticeClocks(live: Live) -> impl IntoView {
     let tick = RwSignal::new(now());
     if let Ok(timer) = set_interval_with_handle(move || tick.set(now()), Duration::from_millis(200))
     {
@@ -191,6 +201,24 @@ fn Session(live: Live, pending: RwSignal<bool>, error: RwSignal<Option<String>>)
             )
         })
     };
+    view! {
+        <dl class="practice-clocks" aria-label="Practice timers">
+            <div><dt>"Session"</dt><dd>{move || time_text(actual_ticks().0)}</dd></div>
+            <div class:active=move || live.connected.get()
+                && live.practice.with(|(state, _)| state.phase == PracticePhase::Active)>
+                <dt aria-label="Active practice">"Active"</dt>
+                <dd>{move || time_text(actual_ticks().1)}</dd>
+            </div>
+        </dl>
+    }
+}
+
+#[component]
+fn SessionControls(
+    live: Live,
+    pending: RwSignal<bool>,
+    error: RwSignal<Option<String>>,
+) -> impl IntoView {
     let disabled = move || !live.connected.get() || pending.get();
     let send = move |action| operation("/practice", action, pending, error);
     let phase = move || live.practice.with(|(practice, _)| practice.phase);
@@ -214,42 +242,39 @@ fn Session(live: Live, pending: RwSignal<bool>, error: RwSignal<Option<String>>)
         }
     };
     view! {
-        <section aria-label="Practice timers" class="panel practice-timers">
-            <div class="timers">
-                <div><span>"Session"</span><strong>{move || time_text(actual_ticks().0)}</strong></div>
-                <div><span>"Active practice"</span><strong>{move || time_text(actual_ticks().1)}</strong></div>
-                <div>
-                    <label for="repetitions">"Repetitions"</label>
-                    <div class="repetition-step">
-                        <span aria-label="Repetitions completed">{move || live.practice.with(|(practice, _)| practice.repetitions_completed)}</span>
-                        <span aria-hidden="true">"/"</span>
-                        <input type="number" id="repetitions" inputmode="numeric" min="1" max=MAX_REPETITIONS
-                            disabled=disabled
-                            prop:value=move || live.practice.with(|(practice, _)| practice.repetitions_target.to_string())
-                            on:change=move |event| {
-                                if let Ok(count) = event_target_value(&event).parse() {
-                                    send(PracticeAction::Repetitions { count });
-                                }
-                                let input: web_sys::HtmlInputElement = event_target(&event);
-                                let target = live.practice.with_untracked(|(practice, _)| practice.repetitions_target);
-                                input.set_value(&target.to_string());
-                            } />
-                    </div>
-                </div>
-            </div>
+        <div class="practice-transport" role="group" aria-label="Practice controls">
             <div class="practice-actions">
                 <button class="primary" disabled=disabled on:click=move |_| send(primary().1)>
                     {move || primary().0}
                 </button>
-                <button disabled=move || disabled() || finished() || !matches!(phase(), PracticePhase::Active | PracticePhase::Paused)
-                    on:click=move |_| send(PracticeAction::Complete)>"Complete repetition"</button>
+                <Show when=move || !finished() && matches!(phase(), PracticePhase::Active | PracticePhase::Paused)>
+                    <button disabled=disabled on:click=move |_| send(PracticeAction::Complete)>"Complete repetition"</button>
+                </Show>
                 <Show when=move || live.practice.with(|(p, _)| p.session_running)>
-                    <button disabled=disabled on:click=move |_| send(PracticeAction::FinishSession)>"End session"</button>
+                    <button class="quiet-button" disabled=disabled on:click=move |_| send(PracticeAction::FinishSession)>"End session"</button>
                 </Show>
                 <Show when=move || phase() == PracticePhase::Complete>
                     <span class="complete" role="status">"Exercise complete"</span>
                 </Show>
             </div>
-        </section>
+            <div class="practice-repetitions">
+                <label for="repetitions">"Repetitions"</label>
+                <div class="repetition-step">
+                    <span aria-label="Repetitions completed">{move || live.practice.with(|(practice, _)| practice.repetitions_completed)}</span>
+                    <span aria-hidden="true">"/"</span>
+                    <input type="number" id="repetitions" inputmode="numeric" min="1" max=MAX_REPETITIONS
+                        disabled=disabled
+                        prop:value=move || live.practice.with(|(practice, _)| practice.repetitions_target.to_string())
+                        on:change=move |event| {
+                            if let Ok(count) = event_target_value(&event).parse() {
+                                send(PracticeAction::Repetitions { count });
+                            }
+                            let input: web_sys::HtmlInputElement = event_target(&event);
+                            let target = live.practice.with_untracked(|(practice, _)| practice.repetitions_target);
+                            input.set_value(&target.to_string());
+                        } />
+                </div>
+            </div>
+        </div>
     }
 }

@@ -62,14 +62,15 @@ agent access.
 
 The saved lesson and exercise selection are shared across connected clients
 and survive a web-service restart. A first launch opens the example warm-up.
-Clearing the lesson persists an empty selection. Starting practice starts the
-lesson session clock and the active-practice clock. Pause stops only the
+Clearing the lesson persists an empty selection. The session and active-practice clocks sit beside the lesson name. Starting
+practice starts both clocks. Pause stops only the
 active clock. Completing a repetition stops active time until the next
 repetition starts. Navigation preserves the current session and repetition
 counts and pauses active time. Finishing all exercises or choosing **End
 session** stops both clocks. Timers and repetition progress are held in memory.
 **Set metronome** applies the target meter before its BPM, because an FP-10
-meter change can convert the tempo unit.
+meter change can convert the tempo unit. Open **Metronome settings** in the
+practice view for direct tempo entry, meter, volume, and presets.
 
 Recordings shows the latest 30 published MIDI takes. Metadata and elapsed
 wall time come from the existing sidecars. Older takes without a sidecar use

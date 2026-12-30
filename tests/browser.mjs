@@ -106,7 +106,7 @@ let initialLesson;
 try {
     initialLesson = await (await context.request.get(api("/lesson"))).json();
     await page.goto(target.href);
-    await page.getByRole("heading", { name: "Practice", exact: true }).waitFor();
+    await page.locator(".practice-workspace h1").waitFor();
     await assertTheme("dark");
     await page.getByRole("button", { name: "Switch to light theme" }).click();
     await assertTheme("light");
@@ -122,22 +122,36 @@ try {
     } else {
         await submit(lesson);
     }
-    await page.getByRole("heading", { name: lesson.exercises[0].title }).waitFor();
-    assert.equal(await page.locator(".exercise h2 b").count(), 0);
+    await page.getByRole("heading", { name: lesson.exercises[0].title, level: 1 }).waitFor();
+    assert.equal(await page.locator(".exercise h1 b").count(), 0);
+    assert.equal(await page.getByRole("heading", { name: "Practice", exact: true }).count(), 0);
+    const settings = page.locator(".metronome-settings summary");
+    assert.equal(await page.getByLabel("Set tempo", { exact: true }).isVisible(), false);
+    await settings.click();
+    await page.getByLabel("Set tempo", { exact: true }).waitFor();
+    await settings.click();
+    assert.equal(await page.getByLabel("Set tempo", { exact: true }).isVisible(), false);
     await page.getByRole("spinbutton", { name: "Repetitions" }).fill("2");
     await page.getByRole("spinbutton", { name: "Repetitions" }).press("Tab");
     await page.waitForFunction(() => document.querySelector("#repetitions").value === "2");
 
+    const clocks = page.locator(".practice-clocks dd");
+    assert.deepEqual(await clocks.allTextContents(), ["00:00", "00:00"]);
+    assert.equal(await page.getByRole("button", { name: "Complete repetition" }).count(), 0);
     await page.getByRole("button", { name: "Start practice" }).click();
+    await page.waitForFunction(() => document.querySelectorAll(".practice-clocks dd")[1].textContent !== "00:00");
     await page.getByRole("button", { name: "Pause", exact: true }).click();
     await page.getByRole("button", { name: "Resume", exact: true }).waitFor();
     const paused = await (await context.request.get(api("/practice"))).json();
     assert.equal(paused.phase, "paused");
+    const [pausedSession, pausedActive] = await clocks.allTextContents();
+    await page.waitForFunction((previous) => document.querySelector(".practice-clocks dd").textContent !== previous, pausedSession);
+    assert.equal(await clocks.nth(1).textContent(), pausedActive);
     if (useCli) assert.equal(cli(["practice", "status"]).phase, "paused");
     await page.getByRole("button", { name: "Complete repetition" }).click();
     await page.getByRole("button", { name: "Start next repetition" }).click();
     await page.getByRole("button", { name: "Pause", exact: true }).waitFor();
-    await page.getByRole("button", { name: "Next →" }).click();
+    await page.getByRole("button", { name: "Next exercise" }).click();
     await page.getByRole("heading", { name: "Four steady beats" }).waitFor();
     await page.locator(".notation svg").first().waitFor();
     assert.equal(await page.getByText("This score could not be displayed.").count(), 0);
@@ -146,7 +160,7 @@ try {
     await assertScoreInk("#161c18");
     await page.getByRole("button", { name: "Switch to dark theme" }).click();
     await assertScoreInk("#eaf2eb");
-    await page.getByRole("button", { name: "← Previous" }).click();
+    await page.getByRole("button", { name: "Previous exercise" }).click();
     await page.getByRole("button", { name: "Resume", exact: true }).waitFor();
 
     for (const [width, height] of [[1194, 834], [834, 1194], [1024, 768], [390, 844]]) {

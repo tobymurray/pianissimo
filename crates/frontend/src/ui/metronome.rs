@@ -28,6 +28,70 @@ pub fn Metronome(live: Live, pending: RwSignal<bool>, compact: bool) -> impl Int
             }>{if delta < 0 { format!("−{}", -delta) } else { format!("+{delta}") }}</button>
         }
     };
+    let settings = || {
+        view! {
+                <div class="meter-settings">
+                    <form class="tempo-entry" on:submit=move |event| {
+                        event.prevent_default();
+                        if let Some(input) = tempo.get() {
+                            if let Ok(bpm) = input.value().parse() {
+                                send(live, pending, Command::Tempo { bpm });
+                                input.set_value("");
+                            }
+                        }
+                    }>
+                        <label for="enter-tempo">"Set tempo"</label>
+                        <div class="inline">
+                            <input id="enter-tempo" type="number" inputmode="numeric"
+                                min=TEMPO_MIN max=TEMPO_MAX required node_ref=tempo disabled=disabled
+                                placeholder=move || current_bpm().map_or("BPM".into(), |bpm| bpm.to_string()) />
+                            <button type="submit" disabled=disabled>"Set"</button>
+                        </div>
+                    </form>
+                    <div class="select-pair">
+                        <div><label for="meter">"Time signature"</label>
+                            <select id="meter" node_ref=meter disabled=disabled
+                                prop:value=move || state.with(|s| s.as_ref().map_or(String::new(), |v| v.beat.clone()))
+                                on:change=move |event| {
+                                    let value = event_target_value(&event);
+                                    if let Some(select) = meter.get() {
+                                        let confirmed = state.with_untracked(|s| s.as_ref().map(|v| v.beat.clone())).unwrap_or_default();
+                                        select.set_value(&confirmed);
+                                    }
+                                    send(live, pending, Command::Meter { meter: value });
+                                }>
+                                <option disabled value="">"—"</option>
+                                {METERS.into_iter().map(|value| view! { <option value=value>{value}</option> }).collect_view()}
+                            </select>
+                        </div>
+                        <div><label for="volume">"Volume"</label>
+                            <select id="volume" node_ref=volume disabled=disabled
+                                prop:value=move || state.with(|s| s.as_ref().map_or(String::new(), |v| v.volume.to_string()))
+                                on:change=move |event| {
+                                    let value = event_target_value(&event);
+                                    if let Some(select) = volume.get() {
+                                        let confirmed = state.with_untracked(|s| s.as_ref().map(|v| v.volume.to_string())).unwrap_or_default();
+                                        select.set_value(&confirmed);
+                                    }
+                                    if let Ok(volume) = value.parse() {
+                                        send(live, pending, Command::Volume { volume });
+                                    }
+                                }>
+                                <option disabled value="">"—"</option>
+                                {(1..=10).map(|value| view! { <option value=value>{value}</option> }).collect_view()}
+                            </select>
+                        </div>
+                    </div>
+                    <div class="presets" aria-label="Tempo presets">
+                        {[60, 80, 100, 120].into_iter().map(|bpm| view! {
+                            <button disabled=disabled class:selected=move || current_bpm() == Some(bpm)
+                                aria-label=format!("{bpm} BPM preset")
+                                on:click=move |_| send(live, pending, Command::Tempo { bpm })>{bpm}</button>
+                        }).collect_view()}
+                    </div>
+                </div>
+        }
+    };
     view! {
         <section class:compact=compact class="metronome panel" aria-label="FP-10 metronome"
             aria-busy=move || pending.get().to_string()>
@@ -59,66 +123,16 @@ pub fn Metronome(live: Live, pending: RwSignal<bool>, compact: bool) -> impl Int
                     {move || if running() == Some(true) { "Stop metronome" } else { "Start metronome" }}
                 </button>
             </div>
-            <div class="meter-settings">
-                <form class="tempo-entry" on:submit=move |event| {
-                    event.prevent_default();
-                    if let Some(input) = tempo.get() {
-                        if let Ok(bpm) = input.value().parse() {
-                            send(live, pending, Command::Tempo { bpm });
-                            input.set_value("");
-                        }
-                    }
-                }>
-                    <label for="enter-tempo">"Set tempo"</label>
-                    <div class="inline">
-                        <input id="enter-tempo" type="number" inputmode="numeric"
-                            min=TEMPO_MIN max=TEMPO_MAX required node_ref=tempo disabled=disabled
-                            placeholder=move || current_bpm().map_or("BPM".into(), |bpm| bpm.to_string()) />
-                        <button type="submit" disabled=disabled>"Set"</button>
-                    </div>
-                </form>
-                <div class="select-pair">
-                    <div><label for="meter">"Time signature"</label>
-                        <select id="meter" node_ref=meter disabled=disabled
-                            prop:value=move || state.with(|s| s.as_ref().map_or(String::new(), |v| v.beat.clone()))
-                            on:change=move |event| {
-                                let value = event_target_value(&event);
-                                if let Some(select) = meter.get() {
-                                    let confirmed = state.with_untracked(|s| s.as_ref().map(|v| v.beat.clone())).unwrap_or_default();
-                                    select.set_value(&confirmed);
-                                }
-                                send(live, pending, Command::Meter { meter: value });
-                            }>
-                            <option disabled value="">"—"</option>
-                            {METERS.into_iter().map(|value| view! { <option value=value>{value}</option> }).collect_view()}
-                        </select>
-                    </div>
-                    <div><label for="volume">"Volume"</label>
-                        <select id="volume" node_ref=volume disabled=disabled
-                            prop:value=move || state.with(|s| s.as_ref().map_or(String::new(), |v| v.volume.to_string()))
-                            on:change=move |event| {
-                                let value = event_target_value(&event);
-                                if let Some(select) = volume.get() {
-                                    let confirmed = state.with_untracked(|s| s.as_ref().map(|v| v.volume.to_string())).unwrap_or_default();
-                                    select.set_value(&confirmed);
-                                }
-                                if let Ok(volume) = value.parse() {
-                                    send(live, pending, Command::Volume { volume });
-                                }
-                            }>
-                            <option disabled value="">"—"</option>
-                            {(1..=10).map(|value| view! { <option value=value>{value}</option> }).collect_view()}
-                        </select>
-                    </div>
-                </div>
-                <div class="presets" aria-label="Tempo presets">
-                    {[60, 80, 100, 120].into_iter().map(|bpm| view! {
-                        <button disabled=disabled class:selected=move || current_bpm() == Some(bpm)
-                            aria-label=format!("{bpm} BPM preset")
-                            on:click=move |_| send(live, pending, Command::Tempo { bpm })>{bpm}</button>
-                    }).collect_view()}
-                </div>
-            </div>
+            {if compact {
+                view! {
+                    <details class="metronome-settings">
+                        <summary>"Metronome settings"</summary>
+                        {settings()}
+                    </details>
+                }.into_any()
+            } else {
+                settings().into_any()
+            }}
             <div class="command-feedback" role="status">
                 {move || {
                     if pending.get() {
