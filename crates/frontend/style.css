@@ -201,6 +201,24 @@ h2, p { margin: 0; }
 .practice-repetitions { display: flex; align-items: center; gap: .45rem; color: var(--muted); font-size: .9rem; }
 .repetition-step { display: flex; align-items: center; gap: .34rem; font-variant-numeric: tabular-nums; }
 .repetition-step input { width: 56px; padding: .25rem .35rem; text-align: center; }
+.record-capture { display: inline-flex; align-items: center; gap: .55rem; }
+.record-capture .recording-dot { margin-left: 0; }
+.stop-capture:not(:disabled) { border-color: var(--recording-dot); color: var(--warning-text); }
+.capture-context, .capture-notice { color: var(--muted); font-size: .92rem; }
+.capture-notice { margin-top: 12px; }
+.take-review {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px 16px;
+    margin-top: 14px;
+    padding: 10px 0;
+    border-top: 1px solid var(--line);
+}
+.take-description, .take-decisions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
+.take-description span { color: var(--muted); overflow-wrap: anywhere; }
+.discard-capture:not(:disabled) { color: var(--warning-text); }
 .complete { color: var(--accent); font-weight: 700; }
 .practice-feedback, .command-feedback { color: var(--warning-text); line-height: 1.4; overflow-wrap: anywhere; }
 .practice-feedback:not(:empty) { margin-top: 12px; }
@@ -264,6 +282,9 @@ h2, p { margin: 0; }
 .recording { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; padding: 16px 0; }
 .recording + .recording { border-top: 1px solid var(--line); }
 .recording time { font-weight: 650; font-size: 1.12rem; }
+.recording-exercise { font-size: 1.12rem; overflow-wrap: anywhere; }
+.recording-lesson { color: var(--muted); margin-inline-start: .55rem; overflow-wrap: anywhere; }
+.recording-exercise ~ time { display: block; font-size: .95rem; color: var(--muted); }
 .recording-meta { margin-top: .3rem; color: var(--muted); }
 .downloads { display: flex; gap: 8px; }
 .downloads a { display: inline-flex; align-items: center; text-decoration: none; color: var(--accent); }

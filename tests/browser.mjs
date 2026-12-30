@@ -102,6 +102,56 @@ async function assertScoreInk(hex) {
     }, hex, { timeout: 5_000 });
 }
 
+async function exerciseCaptureUi() {
+    const actions = [];
+    const capturePath = api("/recordings/capture");
+    let capture;
+    let revision = 100;
+    const emit = (event, data) => websocket.send(JSON.stringify({ revision: revision++, event, data }));
+    emit("piano", { status: "ready", metronome: {
+        bpm: 80, tempo_unit: "quarter", beat: "4/4", volume: 5, running: false, accented: false,
+    } });
+    await page.route(capturePath, async (route) => {
+        const command = route.request().postDataJSON();
+        actions.push(command);
+        if (command.action === "start") {
+            capture = { status: "recording", exercise: command.exercise };
+        } else if (command.action === "stop") {
+            const { lesson_id, exercise_id } = command.exercise;
+            capture = { status: "saved", exercise: command.exercise,
+                id: `2026-12-30_10-20-00__${lesson_id}__${exercise_id}` };
+        } else {
+            assert.equal(command.id, capture.id);
+            capture = null;
+        }
+        emit("recording", { active: capture?.status === "recording", revision, exercise_capture: capture });
+        await route.fulfill({ status: 204 });
+    });
+    try {
+        await page.getByRole("button", { name: "Record", exact: true }).click();
+        await page.getByRole("button", { name: "Stop recording", exact: true }).waitFor();
+        await page.getByRole("button", { name: "Previous exercise" }).click();
+        await page.locator(".capture-context").getByText("Four steady beats").waitFor();
+        await page.getByRole("button", { name: "Stop recording", exact: true }).click();
+        await page.getByText("Take saved", { exact: true }).waitFor();
+        await page.getByRole("button", { name: "Keep take", exact: true }).click();
+        await page.getByText("Take saved", { exact: true }).waitFor({ state: "hidden" });
+        await page.getByRole("button", { name: "Record", exact: true }).click();
+        await page.getByRole("button", { name: "Stop recording", exact: true }).click();
+        await page.getByRole("button", { name: "Discard take", exact: true }).click();
+        await page.getByText("Take saved", { exact: true }).waitFor({ state: "hidden" });
+        assert.deepEqual(actions.map((command) => command.action),
+            ["start", "stop", "keep", "start", "stop", "discard"]);
+        assert.equal(actions[1].exercise.exercise_id, "four-steady-beats");
+        assert.equal(actions[4].exercise.exercise_id, "g-major-scale");
+        await page.getByRole("button", { name: "Next exercise" }).click();
+        await page.getByRole("heading", { name: "Four steady beats" }).waitFor();
+    } finally {
+        await page.unroute(capturePath);
+        emit("piano", { status: "offline" });
+    }
+}
+
 let initialLesson;
 try {
     initialLesson = await (await context.request.get(api("/lesson"))).json();
@@ -160,6 +210,8 @@ try {
     await assertScoreInk("#161c18");
     await page.getByRole("button", { name: "Switch to dark theme" }).click();
     await assertScoreInk("#eaf2eb");
+    const currentPiano = (await (await context.request.get(api("/state"))).json()).recorder.piano;
+    if (currentPiano.status === "offline") await exerciseCaptureUi();
     await page.getByRole("button", { name: "Previous exercise" }).click();
     await page.getByRole("button", { name: "Resume", exact: true }).waitFor();
 
@@ -193,7 +245,7 @@ try {
     if (process.env.PIANISSIMO_TEST_HARDWARE) await hardwareReadback();
     assert.deepEqual(unexpected, [], "the UI requested resources from another origin");
     assert.deepEqual(errors, [], "browser errors");
-    console.log(`PASS ${engine}: live lesson, input as text, practice controls, MusicXML, reconnect, recordings, four viewports, persistent themes, local assets`);
+    console.log(`PASS ${engine}: live lesson, input as text, practice controls, MusicXML, reconnect, recordings, four viewports, persistent themes, exercise capture controls, local assets`);
 } finally {
     if (initialLesson?.lesson) {
         await submit(initialLesson.lesson);

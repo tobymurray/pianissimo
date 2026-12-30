@@ -72,6 +72,21 @@ session** stops both clocks. Timers and repetition progress are held in memory.
 meter change can convert the tempo unit. Open **Metronome settings** in the
 practice view for direct tempo entry, meter, volume, and presets.
 
+Exercises with `"recording": true` show a **Record** button beside the
+practice controls. **Stop recording** saves each non-empty take immediately.
+**Keep take** dismisses the review, and **Discard take** moves that take and
+its sidecar to `.trash/`. Starting another take keeps the previous one. The
+record control is independent of the practice timer. You can stop an exercise
+take after navigating to another exercise, and the name still reflects the
+exercise where it began. The most recent take remains available for review
+across browser reloads and web-service restarts. A recorder restart leaves the
+files saved and clears the review prompt.
+
+Linked recordings use `YYYY-MM-DD_HH-MM-SS__lesson-id__exercise-id.mid`, with
+a numeric collision suffix after the time when needed. The JSON sidecar
+includes an `exercise` object with both IDs and display titles. Unguided
+recordings still use the timestamp-only name.
+
 Recordings shows the latest 30 published MIDI takes. Metadata and elapsed
 wall time come from the existing sidecars. Older takes without a sidecar use
 the MIDI track duration and local timestamp from the filename. Piano
@@ -86,7 +101,12 @@ The example lesson contains a scale, a short score, and a chord exercise.
 Lessons have a numeric `schema_version` of `1`, a nonempty `title`, optional
 `instructions`, and 1–64 `exercises`. Each exercise has a nonempty `title`
 and accepts optional `instructions`, `tempo` (10–500 BPM), `meter` (such as
-`4/4`), `repetitions` (1–99, default 1), and a `content` object. A meter can
+`4/4`), `repetitions` (1–99, default 1), and a `content` object. Exercises can opt in to recording with
+`"recording": true`. A lesson and its exercises can each supply an optional
+`id` of up to 32 lowercase letters, digits, and interior hyphens. Set
+explicit IDs to keep recording links stable across title changes or exercise
+reordering. Without an ID, Pianissimo derives one from the title and includes
+the exercise position in the exercise ID. A meter can
 be displayed even if the FP-10 cannot select it.
 
 | `content.type` | Fields |
@@ -140,6 +160,7 @@ curl -fsS -H 'Content-Type: application/json' \
 | `POST /practice` | `{"action":"start"}`, `pause`, `resume`, `complete` (one repetition), `finish_session`, or `{"action":"repetitions","count":5}` |
 | `POST /metronome` | Tagged JSON commands `running` with `running`, `tempo` with `bpm`, `adjust_tempo` with `delta`, `meter` with `meter`, `volume` with `volume`, or `target` with `bpm` and `meter`. Success is HTTP 204 after instrument readback. |
 | `GET /recordings` | Recent recording metadata and stable IDs |
+| `POST /recordings/capture` | `start` or `stop` with an `exercise` object of `lesson_id`, `exercise_id`, `lesson_title`, and `exercise_title`. `keep` or `discard` takes the saved review `id`. Start must match the selected opt-in exercise. |
 | `GET /recordings/{id}/midi`, `GET /recordings/{id}/metadata` | File downloads by listed ID |
 | `GET /events` | WebSocket upgrade for state synchronization |
 

@@ -6,7 +6,12 @@ use pianissimo_domain::{
 };
 use wasm_bindgen::prelude::*;
 
-use super::{metronome, now, operation, theme::Theme, time_text, Live};
+use super::{
+    capture::{CaptureUi, RecordButton, TakeReview},
+    metronome, now, operation,
+    theme::Theme,
+    time_text, Live,
+};
 
 #[wasm_bindgen(module = "/notation.js")]
 extern "C" {
@@ -78,6 +83,7 @@ fn exercise_content(content: Content) -> AnyView {
 
 #[component]
 pub fn Practice(live: Live, metronome_pending: RwSignal<bool>) -> impl IntoView {
+    let capture = CaptureUi::new(live);
     let pending = RwSignal::new(false);
     let error = RwSignal::new(None::<String>);
     let practice_disabled = move || pending.get() || !live.connected.get();
@@ -98,6 +104,7 @@ pub fn Practice(live: Live, metronome_pending: RwSignal<bool>) -> impl IntoView 
                         return view! {
                             <section class="exercise">
                                 <h1>{move || if live.connected.get() { "No lesson loaded" } else { "Connecting…" }}</h1>
+                                <RecordButton capture />
                             </section>
                         }.into_any();
                     };
@@ -164,10 +171,11 @@ pub fn Practice(live: Live, metronome_pending: RwSignal<bool>) -> impl IntoView 
                             {(!lesson.instructions.is_empty()).then(|| view! { <p class="lesson-instructions">{lesson.instructions}</p> })}
                             {(!exercise.instructions.is_empty()).then(|| view! { <p class="instructions">{exercise.instructions}</p> })}
                             {exercise.content.map(exercise_content)}
-                            <SessionControls live pending error />
+                            <SessionControls live pending error capture />
                         </section>
                     }.into_any()
                 }}
+                <TakeReview capture />
                 <div class="practice-feedback" role="status">{move || error.get()}</div>
             </div>
             <metronome::Metronome live pending=metronome_pending compact=true />
@@ -218,6 +226,7 @@ fn SessionControls(
     live: Live,
     pending: RwSignal<bool>,
     error: RwSignal<Option<String>>,
+    capture: CaptureUi,
 ) -> impl IntoView {
     let disabled = move || !live.connected.get() || pending.get();
     let send = move |action| operation("/practice", action, pending, error);
@@ -253,6 +262,7 @@ fn SessionControls(
                 <Show when=move || live.practice.with(|(p, _)| p.session_running)>
                     <button class="quiet-button" disabled=disabled on:click=move |_| send(PracticeAction::FinishSession)>"End session"</button>
                 </Show>
+                <RecordButton capture />
                 <Show when=move || phase() == PracticePhase::Complete>
                     <span class="complete" role="status">"Exercise complete"</span>
                 </Show>

@@ -89,6 +89,10 @@ fn row(recording: Recording) -> impl IntoView {
     view! {
         <li class="recording">
             <div>
+                {recording.exercise.map(|exercise| view! {
+                    <strong class="recording-exercise">{exercise.exercise_title}</strong>
+                    <span class="recording-lesson">{exercise.lesson_title}</span>
+                })}
                 <time datetime=recording.recorded_at>{display}</time>
                 <p class="recording-meta">
                     {recording.duration_ms.map_or("Duration unavailable".into(), time_text)}

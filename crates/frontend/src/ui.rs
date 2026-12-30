@@ -1,3 +1,4 @@
+mod capture;
 mod metronome;
 mod practice;
 mod recordings;
@@ -71,6 +72,7 @@ fn connect(live: Live) {
                         Event::Recording(update) => live.recorder.update(|s| {
                             s.recording = update.active;
                             s.recordings_revision = update.revision;
+                            s.exercise_capture = update.exercise_capture;
                         }),
                         Event::LessonChanged {
                             selection,
