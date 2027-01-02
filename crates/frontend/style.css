@@ -413,4 +413,9 @@ h2, p { margin: 0; }
 .reference-time { font-variant-numeric: tabular-nums; }
 .reference-role { margin: .35rem 0; }
 .reference-player .practice-feedback:empty { display: none; }
+.reference-measure-target { fill: transparent; pointer-events: none; }
+.reference-measure-target.selectable { cursor: pointer; pointer-events: all; }
+@media (hover: hover) {
+    .reference-measure-target.selectable:hover { fill: #568cdb; fill-opacity: .12; }
+}
 .reference-measure-highlight { fill: #568cdb; fill-opacity: .2; pointer-events: none; }

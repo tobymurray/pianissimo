@@ -4,10 +4,15 @@ use pianissimo_domain::{
     Hands, Piano,
 };
 
-use super::{fetch, operation, time_text, Live};
+use super::{fetch, operation, practice::Notation, time_text, Live};
 
 #[component]
-pub fn ReferenceTransport(live: Live, exercise_id: String) -> impl IntoView {
+pub fn ReferenceTransport(
+    live: Live,
+    exercise_id: String,
+    xml: String,
+    description: String,
+) -> impl IntoView {
     let info = RwSignal::new(None::<ScoreInfo>);
     let error = RwSignal::new(None::<String>);
     let pending = RwSignal::new(false);
@@ -80,6 +85,38 @@ pub fn ReferenceTransport(live: Live, exercise_id: String) -> impl IntoView {
                     Piano::Offline | Piano::Disconnected | Piano::Connecting
                 )
             })
+    };
+    let selectable = Memo::new(move |_| {
+        if !loaded() {
+            info.with(|score| Some((0, score.as_ref()?.printed.len().checked_sub(1)?)))
+        } else if disabled() {
+            None
+        } else {
+            current_options.with(|o| o.as_ref().map(|o| (o.first, o.last)))
+        }
+    });
+    let highlighted = Signal::derive(move || {
+        if loaded() {
+            measure.get()
+        } else {
+            info.with(|score| score.as_ref().map(|_| options.with(|o| o.first)))
+        }
+    });
+    let select_measure = move |index| {
+        if !selectable
+            .get_untracked()
+            .is_some_and(|(first, last)| (first..=last).contains(&index))
+        {
+            return;
+        }
+        if loaded() {
+            send(Command::Seek { measure: index });
+        } else {
+            options.update(|options| {
+                options.first = index;
+                options.last = options.last.max(index);
+            });
+        }
     };
     let play = move |_| match phase.get_untracked() {
         Phase::Playing | Phase::CountIn => send(Command::Pause),
@@ -193,7 +230,7 @@ pub fn ReferenceTransport(live: Live, exercise_id: String) -> impl IntoView {
                     <Show when=loaded>
                         <label>"Jump to measure"
                             <select disabled=disabled prop:value=move || measure.with(|index| index.map_or_else(String::new, |index| index.to_string()))
-                                on:change=move |event| if let Ok(measure) = event_target_value(&event).parse() { send(Command::Seek { measure }); }>
+                                on:change=move |event| if let Ok(index) = event_target_value(&event).parse() { select_measure(index); }>
                                 {move || measure_choices().into_iter().filter(|measure| {
                                     current_options.with(|o| o.as_ref().is_some_and(|o| (o.first..=o.last).contains(&measure.index)))
                                 }).map(|measure| view! { <option value=measure.index>{measure.number}</option> }).collect_view()}
@@ -224,5 +261,6 @@ pub fn ReferenceTransport(live: Live, exercise_id: String) -> impl IntoView {
             </Show>
             <p class="practice-feedback" role="status">{move || error.get().or_else(|| current.with(|s| s.error.clone()))}</p>
         </section>
+        <Notation xml description highlighted selectable=Signal::from(selectable) on_measure=Callback::new(select_measure) />
     }
 }

@@ -32,6 +32,7 @@ try {
     const control = (name, tab = page) => tab.getByRole("button", { name, exact: true });
     const choice = (name, tab = page) => tab.getByRole("combobox", { name, exact: true });
     const flag = (name) => page.getByRole("checkbox", { name, exact: true });
+    const measure = (index) => page.locator(`svg [data-measure-index="${index}"]`);
     const checkScoreLayout = async () => {
         const svg = page.locator(".notation svg").first();
         const section = svg.getByText("Intro", { exact: true });
@@ -58,6 +59,13 @@ try {
     await control("Resume reference").waitFor();
     const paused = (await state()).recorder.reference;
     assert.equal(paused.phase, "paused");
+    await measure(1).click();
+    await page.getByText("Measure 2", { exact: true }).waitFor();
+    await peer.getByText("Measure 2", { exact: true }).waitFor();
+    assert.equal(await choice("Jump to measure").inputValue(), "1");
+    assert.equal((await state()).recorder.reference.position_us, 1_000_000);
+    await choice("Jump to measure").selectOption({ value: "0" });
+    await peer.getByText("Measure 1", { exact: true }).waitFor();
     await choice("Jump to measure").selectOption({ value: "1" });
     await peer.getByText("Measure 2", { exact: true }).waitFor();
     assert.equal((await state()).recorder.reference.position_us, 1_000_000);
@@ -68,10 +76,16 @@ try {
     await control("Pause reference").waitFor();
     assert.equal((await state()).recorder.reference.options.speed_percent, 75);
     await control("Stop").click();
+    await control("Play reference").waitFor();
     await control("Play reference", peer).waitFor();
     assert.equal((await state()).recorder.reference, undefined);
+    await measure(1).tap();
+    assert.equal(await choice("From measure").inputValue(), "1");
+    assert.equal(await page.locator(".reference-measure-highlight").getAttribute("x"), await measure(1).getAttribute("x"));
     await control("Play reference").click();
     await control("Pause reference", peer).waitFor();
+    assert.equal((await state()).recorder.reference.options.first, 1);
+    assert.equal(await peer.locator('svg [data-measure-index="0"]').evaluate((target) => getComputedStyle(target).pointerEvents), "none");
     await control("Next exercise").click();
     await peer.getByRole("heading", { name: "Next exercise", exact: true }).waitFor();
     assert.equal((await state()).recorder.reference, undefined);
@@ -82,6 +96,8 @@ try {
         await choice("Pianissimo plays").waitFor();
         await checkScoreLayout();
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false);
+        await measure(1).tap();
+        assert.equal(await choice("From measure").inputValue(), "1");
         await control("Next exercise").click();
     }
     await page.locator('input[type="file"]').setInputFiles({
@@ -90,7 +106,7 @@ try {
     await control("Use this lesson").click();
     await page.getByRole("heading", { name: "Practice score", exact: true }).waitFor();
     await choice("Pianissimo plays").waitFor();
-    console.log(`PASS ${engine}: reference controls, seeking, live settings, synchronized measure, navigation and iPad sizing`);
+    console.log(`PASS ${engine}: score clicks and taps, reference controls, live settings, synchronized measure, navigation and iPad sizing`);
 } finally {
     await browser.close();
 }

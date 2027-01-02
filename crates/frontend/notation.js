@@ -1,11 +1,14 @@
 // The page reuses a container when one score follows another, so each holds one.
 const scores = new WeakMap();
 
-export function highlightReferenceMeasure(container, measure) {
+export function updateReferenceMeasures(container, measure, first, last) {
     const current = scores.get(container);
     if (current) {
+        const rangeChanged = current.first !== first || current.last !== last;
         current.measure = measure;
-        current.highlight?.();
+        current.first = first;
+        current.last = last;
+        current.updateMeasures?.(rangeChanged);
     }
 }
 
@@ -39,8 +42,36 @@ function reserveRehearsalSpace(score) {
     };
 }
 
+function drawMeasureTargets(container, score) {
+    const pages = container.querySelectorAll("svg");
+    // OSMD uses staff units of ten SVG units in its VexFlow backend.
+    const scale = 10 * score.Zoom;
+    return score.GraphicSheet.MeasureList.map((measures, index) => {
+        const staves = measures.filter(staff => staff?.ParentStaffLine && staff.isVisible());
+        const page = staves[0]?.ParentStaffLine.ParentMusicSystem.Parent.PageNumber;
+        const svg = pages[page - 1];
+        if (!svg) return;
+        const boxes = staves.map(staff => staff.PositionAndShape);
+        const left = Math.min(...boxes.map(box => box.AbsolutePosition.x + Math.min(0, box.BorderLeft)));
+        const right = Math.max(...boxes.map(box => box.AbsolutePosition.x + box.BorderRight));
+        const top = Math.min(...boxes.map(box => box.AbsolutePosition.y - 1));
+        const bottom = Math.max(...boxes.map(box => box.AbsolutePosition.y + 5));
+        if (![left, right, top, bottom].every(Number.isFinite) || right <= left || bottom <= top) return;
+        const target = svg.ownerDocument.createElementNS(svg.namespaceURI, "rect");
+        target.classList.add("reference-measure-target");
+        target.dataset.measureIndex = index;
+        target.setAttribute("x", left * scale);
+        target.setAttribute("y", top * scale);
+        target.setAttribute("width", (right - left) * scale);
+        target.setAttribute("height", (bottom - top) * scale);
+        target.setAttribute("aria-hidden", "true");
+        svg.append(target);
+        return target;
+    });
+}
+
 // The validated, inline MusicXML is parsed as XML and never inserted as HTML.
-export async function renderScore(container, xml) {
+export async function renderScore(container, xml, selectable) {
     scores.get(container)?.resize?.disconnect();
     container.replaceChildren();
     const current = {};
@@ -66,6 +97,8 @@ export async function renderScore(container, xml) {
         drawingParameters: "compact",
     });
     const rules = score.EngravingRules;
+    // Keep each printed measure individually selectable, including rests.
+    if (selectable) rules.RenderMultipleRestMeasures = false;
     rules.MinSkyBottomDistBetweenStaves = 2;
     rules.PageLeftMargin = 2.5;
     rules.PageRightMargin = 2.5;
@@ -75,29 +108,21 @@ export async function renderScore(container, xml) {
     if (document.querySelector("direction-type > rehearsal")) reserveRehearsalSpace(score);
     let width = -1;
     let ink;
+    let targets = [];
     let rectangle;
-    const highlight = () => {
+    const updateMeasures = (rangeChanged) => {
+        if (rangeChanged) {
+            targets.forEach((target, index) => {
+                target?.classList.toggle("selectable", index >= current.first && index <= current.last);
+            });
+        }
         rectangle?.remove();
-        rectangle = undefined;
-        const staves = score.GraphicSheet?.MeasureList[current.measure]?.filter(Boolean);
-        const svg = container.querySelector("svg");
-        if (!staves?.length || !svg) return;
-        // OSMD uses staff units of ten SVG units in its VexFlow backend.
-        const boxes = staves.map(staff => staff.PositionAndShape);
-        const left = Math.min(...boxes.map(box => box.AbsolutePosition.x + Math.min(0, box.BorderLeft)));
-        const right = Math.max(...boxes.map(box => box.AbsolutePosition.x + box.BorderRight));
-        const top = Math.min(...boxes.map(box => box.AbsolutePosition.y - 1));
-        const bottom = Math.max(...boxes.map(box => box.AbsolutePosition.y + 5));
-        if (![left, right, top, bottom].every(Number.isFinite) || right <= left || bottom <= top) return;
-        const scale = 10 * score.Zoom;
-        rectangle = svg.ownerDocument.createElementNS(svg.namespaceURI, "rect");
-        rectangle.classList.add("reference-measure-highlight");
-        rectangle.setAttribute("x", left * scale);
-        rectangle.setAttribute("y", top * scale);
-        rectangle.setAttribute("width", (right - left) * scale);
-        rectangle.setAttribute("height", (bottom - top) * scale);
-        rectangle.setAttribute("aria-hidden", "true");
-        svg.prepend(rectangle);
+        const target = targets[current.measure];
+        rectangle = target?.cloneNode();
+        if (!rectangle) return;
+        rectangle.setAttribute("class", "reference-measure-highlight");
+        rectangle.removeAttribute("data-measure-index");
+        target.ownerSVGElement.prepend(rectangle);
     };
     const draw = () => {
         if (!container.isConnected) {
@@ -113,11 +138,14 @@ export async function renderScore(container, xml) {
             width = nextWidth;
             ink = nextInk;
             score.render();
-            highlight();
+            if (selectable) {
+                targets = drawMeasureTargets(container, score);
+                updateMeasures(true);
+            }
         }
     };
     const resize = new ResizeObserver(draw);
     draw();
-    Object.assign(current, { draw, resize, highlight });
+    Object.assign(current, { draw, resize, updateMeasures });
     resize.observe(container);
 }

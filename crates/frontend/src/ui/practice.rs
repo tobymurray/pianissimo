@@ -25,17 +25,32 @@ use super::{
 #[wasm_bindgen(module = "/notation.js")]
 extern "C" {
     #[wasm_bindgen(catch, js_name = renderScore)]
-    async fn render_score(element: web_sys::HtmlElement, xml: String) -> Result<JsValue, JsValue>;
+    async fn render_score(
+        element: web_sys::HtmlElement,
+        xml: String,
+        selectable: bool,
+    ) -> Result<JsValue, JsValue>;
 
-    #[wasm_bindgen(js_name = highlightReferenceMeasure)]
-    fn highlight_reference_measure(element: web_sys::HtmlElement, measure: i32);
+    #[wasm_bindgen(js_name = updateReferenceMeasures)]
+    fn update_reference_measures(
+        element: web_sys::HtmlElement,
+        highlighted: Option<u32>,
+        first: Option<u32>,
+        last: Option<u32>,
+    );
 
     #[wasm_bindgen(js_name = refreshScoreTheme)]
     fn refresh_score_theme(element: web_sys::HtmlElement);
 }
 
 #[component]
-fn Notation(xml: String, description: String, live: Live, exercise_id: String) -> impl IntoView {
+pub(super) fn Notation(
+    xml: String,
+    description: String,
+    #[prop(optional)] highlighted: Option<Signal<Option<usize>>>,
+    #[prop(optional)] selectable: Option<Signal<Option<(usize, usize)>>>,
+    #[prop(optional)] on_measure: Option<Callback<usize>>,
+) -> impl IntoView {
     let score = NodeRef::<html::Div>::new();
     let status = RwSignal::new("Loading notation…");
     let theme = expect_context::<Theme>();
@@ -45,28 +60,24 @@ fn Notation(xml: String, description: String, live: Live, exercise_id: String) -
             refresh_score_theme(container.into());
         }
     });
-    let highlighted = Memo::new(move |_| {
-        live.recorder.with(|recorder| {
-            let state = &recorder.reference;
-            if state.exercise_id.as_deref() == Some(&exercise_id) {
-                state.measure.map_or(-1, |index| index as i32)
-            } else {
-                -1
-            }
-        })
-    });
     Effect::new(move |_| {
-        let measure = highlighted.get();
         if status.get().is_empty() {
             if let Some(container) = score.get() {
-                highlight_reference_measure(container.into(), measure);
+                let measure = highlighted.and_then(|highlighted| highlighted.get());
+                let range = selectable.and_then(|selectable| selectable.get());
+                update_reference_measures(
+                    container.into(),
+                    measure.map(|index| index as u32),
+                    range.map(|(first, _)| first as u32),
+                    range.map(|(_, last)| last as u32),
+                );
             }
         }
     });
     score.on_load(move |element| {
         // The task can start after the exercise is gone, so it owns what it needs.
         spawn_local(async move {
-            let result = render_score(element.into(), xml).await;
+            let result = render_score(element.into(), xml, on_measure.is_some()).await;
             let _ = status.try_set(if result.is_ok() {
                 ""
             } else {
@@ -77,6 +88,17 @@ fn Notation(xml: String, description: String, live: Live, exercise_id: String) -
     view! {
         <figure class="score">
             <div class="notation" node_ref=score role="img"
+                on:click=move |event| {
+                    if let Some(on_measure) = on_measure {
+                        if let Some(index) = event.target()
+                            .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
+                            .and_then(|target| target.get_attribute("data-measure-index"))
+                            .and_then(|index| index.parse().ok())
+                        {
+                            on_measure.run(index);
+                        }
+                    }
+                }
                 aria-label=if description.is_empty() { "Sheet music".to_string() } else { description.clone() }></div>
             <Show when=move || !status.get().is_empty()><p role="status">{status}</p></Show>
         </figure>
@@ -85,7 +107,9 @@ fn Notation(xml: String, description: String, live: Live, exercise_id: String) -
 
 fn exercise_content(content: Content, live: Live, exercise_id: String) -> AnyView {
     match content {
-        Content::MusicXml { xml, description } => view! { <Notation xml description=lesson_text(&description).into_owned() live exercise_id /> }.into_any(),
+        Content::MusicXml { xml, description } => view! {
+            <ReferenceTransport live exercise_id xml description=lesson_text(&description).into_owned() />
+        }.into_any(),
         Content::Text { text } => view! { <p class="exercise-text">{lesson_text(&text).into_owned()}</p> }.into_any(),
         Content::Chords { symbols } => view! {
             <ul class="chords" aria-label="Chord progression">
@@ -164,15 +188,13 @@ pub fn Practice(live: Live, metronome_pending: RwSignal<bool>) -> impl IntoView 
                 let has_target = !unsupported_meter && (tempo.is_some() || meter.is_some());
                 let mut instructions = lesson_text(&exercise.instructions).into_owned();
                 let mut content = exercise.content;
-                let has_reference = matches!(content, Some(Content::MusicXml { .. }));
                 let exercise_id = exercise.id.unwrap_or_default();
+                let mut generated_notation = None;
                 if let Some(Content::Text { text }) = &content {
                     if let Some(xml) = rhythm::legacy_score(text, meter.as_deref()) {
                         instructions = instructions.replace("Follow the attack grid", "Read the rhythm on the staff");
-                        content = Some(Content::MusicXml {
-                            xml,
-                            description: "Repeated-note rhythm in 4/4. Use any one key. The score shows B.".into(),
-                        });
+                        generated_notation = Some(xml);
+                        content = None;
                     }
                 }
                 let apply_target = move |_| {
@@ -237,7 +259,9 @@ pub fn Practice(live: Live, metronome_pending: RwSignal<bool>) -> impl IntoView 
                         {practice_ceiling.map(|seconds| view! {
                             <p class="practice-ceiling">{format!("Practice ceiling · {}:{:02}", seconds / 60, seconds % 60)}</p>
                         })}
-                        {has_reference.then(|| view! { <ReferenceTransport live exercise_id=exercise_id.clone() /> })}
+                        {generated_notation.map(|xml| view! {
+                            <Notation xml description="Repeated-note rhythm in 4/4. Use any one key. The score shows B.".to_owned() />
+                        })}
                         {content.map(|content| exercise_content(content, live, exercise_id.clone()))}
                         <SessionControls live pending error capture check_in />
                         <SessionNotes live exercise_id />
