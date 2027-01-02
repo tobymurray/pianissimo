@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use midir::{Ignore, MidiInput, MidiInputConnection, MidiOutput, MidiOutputConnection};
 
-use crate::{log, recording};
+use crate::{control::Playing, log, recording};
 
 // The FP-10 queues or drops requests in a burst, including when tempo and
 // toggle writes have yet to take effect. Pace SysEx only, away from recording.
@@ -30,6 +30,7 @@ impl Connection {
     pub fn open(
         needle: &str,
         recorder: Arc<Mutex<recording::Recorder>>,
+        playing: Playing,
     ) -> Result<Option<(Self, SysEx)>, Box<dyn std::error::Error>> {
         let mut input = MidiInput::new("pianissimo-in")?;
         input.ignore(Ignore::None);
@@ -63,6 +64,12 @@ impl Connection {
                         let _ = tx.try_send(message.to_vec());
                     }
                 } else if let Some((channel, msg)) = recording::parse(message) {
+                    if matches!(
+                        msg,
+                        midly::MidiMessage::NoteOn { .. } | midly::MidiMessage::NoteOff { .. }
+                    ) {
+                        playing.lock().unwrap().push(at);
+                    }
                     recorder.lock().unwrap().handle(at, channel, msg);
                 }
             },

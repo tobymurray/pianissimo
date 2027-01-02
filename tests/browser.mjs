@@ -386,7 +386,8 @@ try {
     assert.deepEqual(await clocks.allTextContents(), ["00:00", "00:00"]);
     assert.equal(await page.getByRole("button", { name: "Complete repetition" }).count(), 0);
     await page.getByRole("button", { name: "Start practice" }).click();
-    await page.waitForFunction(() => document.querySelectorAll(".practice-clocks dd")[1].textContent !== "00:00");
+    await page.waitForFunction(() => document.querySelector(".practice-clocks dd").textContent !== "00:00");
+    assert.equal(await clocks.nth(1).textContent(), "00:00");
     await page.getByRole("button", { name: "Pause", exact: true }).click();
     await page.getByRole("button", { name: "Resume", exact: true }).waitFor();
     const paused = await (await context.request.get(api("/practice"))).json();

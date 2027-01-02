@@ -32,6 +32,23 @@ pub const TEMPO_MIN: u16 = 10;
 pub const TEMPO_MAX: u16 = 500;
 pub const MAX_REPETITIONS: u16 = 99;
 
+/// Recent input piggybacks on the daemon's observe response.
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub struct RecorderObservation {
+    #[serde(flatten)]
+    pub recorder: Recorder,
+    #[serde(default)]
+    pub key_activity: Option<KeyActivity>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct KeyActivity {
+    pub generation: u128,
+    pub last_sequence: u64,
+    /// Oldest first, with consecutive sequence numbers ending at last_sequence.
+    pub ages_us: Vec<u64>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Metronome {
     pub bpm: u16,
@@ -420,6 +437,10 @@ pub struct PracticeState {
     pub phase: PracticePhase,
     pub session_us: u64,
     pub active_us: u64,
+    #[serde(default)]
+    pub exercise_active_us: u64,
+    #[serde(default)]
+    pub recent_playing_us: u64,
     pub session_running: bool,
     pub session_finished: bool,
     pub repetitions_target: u16,
@@ -437,9 +458,7 @@ impl PracticeState {
         if self.session_running {
             self.session_us += elapsed_us;
         }
-        if self.phase == PracticePhase::Active {
-            self.active_us += elapsed_us;
-        }
+        self.recent_playing_us = self.recent_playing_us.saturating_sub(elapsed_us);
         self
     }
 }

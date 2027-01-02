@@ -118,7 +118,7 @@ pub fn Ending(
             <header>
                 <div class="lesson-line">
                     <span class="lesson-name">{lesson_text(&lesson.title).into_owned()}</span>
-                    <PracticeClocks live />
+                    <PracticeClocks live session_total=true />
                 </div>
                 <div class="exercise-heading">
                     <h1>{move || if finished() { "Session complete" } else { "End of the lesson" }}</h1>

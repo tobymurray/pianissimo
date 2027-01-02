@@ -227,13 +227,13 @@ pub fn Practice(live: Live, metronome_pending: RwSignal<bool>) -> impl IntoView 
 }
 
 #[component]
-pub fn PracticeClocks(live: Live) -> impl IntoView {
+pub fn PracticeClocks(live: Live, #[prop(default = false)] session_total: bool) -> impl IntoView {
     let tick = RwSignal::new(now());
     if let Ok(timer) = set_interval_with_handle(move || tick.set(now()), Duration::from_millis(200))
     {
         on_cleanup(move || timer.clear());
     }
-    let actual_ticks = move || {
+    let state_at_tick = move || {
         let display_now = tick.get().max(now());
         live.practice.with(|(practice, at)| {
             let elapsed = if live.connected.get() {
@@ -241,17 +241,20 @@ pub fn PracticeClocks(live: Live) -> impl IntoView {
             } else {
                 0
             };
-            let practice = practice.clone().after(elapsed);
-            (practice.session_us / 1000, practice.active_us / 1000)
+            practice.clone().after(elapsed)
         })
     };
     view! {
         <dl class="practice-clocks" aria-label="Practice timers">
-            <div><dt>"Session"</dt><dd>{move || time_text(actual_ticks().0)}</dd></div>
+            <div><dt>"Session"</dt><dd>{move || time_text(state_at_tick().session_us / 1000)}</dd></div>
             <div class:active=move || live.connected.get()
-                && live.practice.with(|(state, _)| state.phase == PracticePhase::Active)>
-                <dt aria-label="Active practice">"Active"</dt>
-                <dd>{move || time_text(actual_ticks().1)}</dd>
+                && (state_at_tick().recent_playing_us > 0)>
+                <dt>{if session_total { "Playing" } else { "Exercise playing" }}</dt>
+                <dd>{move || {
+                    let state = state_at_tick();
+                    let playing_us = if session_total { state.active_us } else { state.exercise_active_us };
+                    time_text(playing_us / 1000)
+                }}</dd>
             </div>
         </dl>
     }

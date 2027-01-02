@@ -8,8 +8,8 @@ use std::{
 
 use pianissimo_domain::{
     ContextUpdate, Event, EventFrame, ExerciseCapture, LessonSelection, Piano, PracticeAction,
-    PracticeState, Recorder, RecordingUpdate, SessionStatus, Snapshot, TakeContext,
-    STORED_LESSON_LIMIT,
+    PracticeState, Recorder, RecorderObservation, RecordingUpdate, SessionStatus, Snapshot,
+    TakeContext, STORED_LESSON_LIMIT,
 };
 use tokio::sync::{broadcast, Mutex as AsyncMutex, Notify};
 
@@ -42,6 +42,8 @@ pub struct Model {
     session_changed: Arc<Notify>,
     session_unsaved: bool,
     last_activity: Instant,
+    key_cursor: Option<(u128, u64)>,
+    last_activity_checkpoint: Instant,
     /// Sessions that ended before their final record was saved.
     closed_sessions: Vec<StoredSession>,
     context_instance: u128,
@@ -72,6 +74,8 @@ impl App {
                 session_changed: session_changed.clone(),
                 session_unsaved: false,
                 last_activity: Instant::now(),
+                key_cursor: None,
+                last_activity_checkpoint: Instant::now(),
                 closed_sessions: Vec::new(),
                 context_instance,
                 context_revision: 0,
@@ -323,6 +327,10 @@ impl Model {
         if previous.piano != next.piano {
             if matches!(next.piano, Piano::Offline | Piano::Disconnected) {
                 self.pending_exercise_tempo = exercise_tempo(&self.selection);
+                let now = Instant::now();
+                if self.practice.stop_playing(now) {
+                    self.publish_practice(now);
+                }
             }
             match (previous.piano.metronome(), next.piano.metronome()) {
                 (Some(_), Some(metronome)) => self.publish(Event::Metronome(metronome.clone())),
@@ -338,6 +346,51 @@ impl Model {
                 revision: next.recordings_revision,
                 exercise_capture: next.exercise_capture,
             }));
+        }
+    }
+
+    pub fn observe_instrument(&mut self, observation: RecorderObservation) {
+        self.observe_recorder(observation.recorder);
+        let Some(activity) = observation.key_activity else {
+            return;
+        };
+        let now = Instant::now();
+        let previous = self
+            .key_cursor
+            .filter(|(generation, _)| *generation == activity.generation)
+            .map_or(0, |(_, sequence)| sequence);
+        if activity.last_sequence <= previous {
+            return;
+        }
+        let count = activity.ages_us.len() as u64;
+        let first = activity.last_sequence.saturating_sub(count);
+        if previous < first
+            || self
+                .key_cursor
+                .is_some_and(|(generation, _)| generation != activity.generation)
+        {
+            // There are unobserved events. Do not bridge the gap in the practice clock.
+            self.practice.break_playing();
+        }
+        self.key_cursor = Some((activity.generation, activity.last_sequence));
+        let mut changed = false;
+        for age in activity
+            .ages_us
+            .into_iter()
+            .skip(previous.saturating_sub(first) as usize)
+        {
+            if let Some(at) = now.checked_sub(Duration::from_micros(age)) {
+                changed |= self.practice.key_activity(at);
+            }
+        }
+        if changed {
+            self.last_activity = now;
+            self.context_revision += 1;
+            if now.duration_since(self.last_activity_checkpoint) >= Duration::from_secs(5) {
+                self.last_activity_checkpoint = now;
+                self.session_unsaved = true;
+            }
+            self.publish(Event::Practice(self.practice.snapshot(now)));
         }
     }
 

@@ -5,8 +5,9 @@ use std::{
 
 use futures_util::StreamExt;
 use pianissimo_domain::{
-    Event, EventFrame, ExerciseCapture, LessonSelection, Metronome, Piano, PracticeAction,
-    PracticePhase, Recorder, Recording, SessionRecord, SessionStatus, Snapshot, API,
+    Event, EventFrame, ExerciseCapture, KeyActivity, LessonSelection, Metronome, Piano,
+    PracticeAction, PracticePhase, Recorder, RecorderObservation, Recording, SessionRecord,
+    SessionStatus, Snapshot, API,
 };
 use serde_json::{json, Value};
 use tokio::net::TcpListener;
@@ -810,6 +811,69 @@ async fn capture_rejects_stale_or_unmarked_exercises_and_unsafe_ids() {
 }
 
 #[tokio::test]
+async fn practice_clocks_follow_recorder_input_without_a_take() {
+    let setup = Fixture::start().await;
+    setup
+        .client
+        .put(setup.http("/lesson"))
+        .json(&lesson())
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    setup.app.model().practice(PracticeAction::Start).unwrap();
+    let observe_keys = |last_sequence| {
+        setup.app.model().observe_instrument(RecorderObservation {
+            recorder: Recorder::default(),
+            key_activity: Some(KeyActivity {
+                generation: 1,
+                last_sequence,
+                ages_us: vec![10_000, 0],
+            }),
+        });
+    };
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    observe_keys(2);
+    observe_keys(2);
+    let first: Value = setup
+        .client
+        .get(setup.http("/practice"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(first["active_us"], 10_000);
+    assert_eq!(first["exercise_active_us"], 10_000);
+
+    setup
+        .client
+        .post(setup.http("/lesson/navigation"))
+        .json(&json!({"direction": "next"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    observe_keys(4);
+    let second: Value = setup
+        .client
+        .get(setup.http("/practice"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(second["active_us"], 20_000);
+    assert_eq!(second["exercise_active_us"], 10_000);
+    assert_eq!(second["phase"], "active");
+}
+
+#[tokio::test]
 async fn exercise_tempo_follows_selection_and_reconnect_without_overwriting_manual_tempo() {
     use crate::instrument;
     use tokio::{
@@ -868,7 +932,7 @@ async fn exercise_tempo_follows_selection_and_reconnect_without_overwriting_manu
     let sync_tempo = || async {
         let _guard = setup.app.instrument_lock.lock().await;
         let observed = instrument::observe(&setup.app.daemon).await.unwrap();
-        setup.app.model().observe_recorder(observed);
+        setup.app.model().observe_instrument(observed);
         instrument::apply_exercise_tempo(&setup.app).await;
     };
     let selected = json!({"schema_version": 1, "title": "Tempo test", "exercises": [

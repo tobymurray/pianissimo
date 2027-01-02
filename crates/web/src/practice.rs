@@ -8,6 +8,8 @@ use pianissimo_domain::{
     SessionStatus, SESSION_SCHEMA_VERSION,
 };
 
+const PLAYING_IDLE: Duration = Duration::from_secs(30);
+
 #[derive(Clone, Default)]
 struct Progress {
     exercise_id: String,
@@ -20,6 +22,7 @@ struct Progress {
     /// Repetitions completed in earlier passes through the exercise.
     earlier: u32,
     active: Duration,
+    played: bool,
     last_take: u32,
     comment: Option<String>,
 }
@@ -50,7 +53,9 @@ pub struct Practice {
     exercises: Vec<Progress>,
     selected: usize,
     session: Option<Session>,
-    active_start: Option<Instant>,
+    input_since: Option<Instant>,
+    last_key: Option<Instant>,
+    manually_paused: bool,
 }
 
 impl Practice {
@@ -85,8 +90,10 @@ impl Practice {
     }
 
     pub fn select(&mut self, index: usize, now: Instant) {
-        self.pause(now);
-        self.selected = index;
+        if self.selected != index {
+            self.pause(now);
+            self.selected = index;
+        }
     }
 
     pub fn snapshot(&self, now: Instant) -> PracticeState {
@@ -100,7 +107,11 @@ impl Practice {
                     .as_ref()
                     .map_or(Duration::ZERO, |s| s.elapsed(now)),
             ),
-            active_us: micros(self.active(now)),
+            active_us: micros(self.active()),
+            exercise_active_us: progress.map_or(0, |progress| micros(progress.active)),
+            recent_playing_us: self.last_key.map_or(0, |last| {
+                micros(PLAYING_IDLE.saturating_sub(now.saturating_duration_since(last)))
+            }),
             session_running: running,
             session_finished: self.session.is_some() && !running,
             repetitions_target: progress.map_or(0, |p| p.next_target.unwrap_or(p.target)),
@@ -130,23 +141,19 @@ impl Practice {
                 .and_then(|_| session.started_at.checked_add(elapsed).ok())
                 .map(utc),
             elapsed_us: micros(elapsed),
-            active_practice_us: micros(self.active(now)),
+            active_practice_us: micros(self.active()),
             exercises: self
                 .exercises
                 .iter()
-                .enumerate()
-                .map(|(index, progress)| {
-                    let active = self.exercise_active(index, now);
-                    ExerciseRecord {
-                        exercise_id: progress.exercise_id.clone(),
-                        title: progress.title.clone(),
-                        active_practice_us: micros(active),
-                        target_repetitions: progress.target,
-                        completed_repetitions: progress.repetitions(),
-                        completion_status: progress.completion(active),
-                        student_comments: progress.comment.clone(),
-                        takes_recorded: progress.last_take,
-                    }
+                .map(|progress| ExerciseRecord {
+                    exercise_id: progress.exercise_id.clone(),
+                    title: progress.title.clone(),
+                    active_practice_us: micros(progress.active),
+                    target_repetitions: progress.target,
+                    completed_repetitions: progress.repetitions(),
+                    completion_status: progress.completion(),
+                    student_comments: progress.comment.clone(),
+                    takes_recorded: progress.last_take,
                 })
                 .collect(),
         })
@@ -236,7 +243,10 @@ impl Practice {
                 }
                 self.resume(now);
             }
-            (Pause, Phase::Active) => self.pause(now),
+            (Pause, Phase::Active) => {
+                self.manually_paused = true;
+                self.pause(now);
+            }
             (Complete, Phase::Active | Phase::Paused) => {
                 self.pause(now);
                 let progress = &mut self.exercises[self.selected];
@@ -318,9 +328,10 @@ impl Practice {
             start: now,
             end: None,
         });
+        self.manually_paused = false;
+        self.stop_playing(now);
     }
 
-    /// Runs the active clock unless it is running or the exercise is complete.
     fn resume(&mut self, now: Instant) -> bool {
         let Some(progress) = self.exercises.get_mut(self.selected) else {
             return false;
@@ -332,30 +343,53 @@ impl Practice {
             return false;
         }
         progress.phase = PracticePhase::Active;
-        self.active_start = Some(now);
+        self.manually_paused = false;
+        self.stop_playing(now);
         true
     }
 
     fn pause(&mut self, now: Instant) {
-        if let Some(start) = self.active_start.take() {
-            let progress = &mut self.exercises[self.selected];
-            progress.active += now.saturating_duration_since(start);
-            progress.phase = PracticePhase::Paused;
+        if let Some(progress) = self.exercises.get_mut(self.selected) {
+            if progress.phase == PracticePhase::Active {
+                progress.phase = PracticePhase::Paused;
+            }
         }
+        self.stop_playing(now);
     }
 
-    fn active(&self, now: Instant) -> Duration {
-        (0..self.exercises.len())
-            .map(|index| self.exercise_active(index, now))
-            .sum()
+    pub fn stop_playing(&mut self, now: Instant) -> bool {
+        self.input_since = Some(now);
+        self.break_playing()
     }
 
-    fn exercise_active(&self, index: usize, now: Instant) -> Duration {
-        let running = self
-            .active_start
-            .filter(|_| index == self.selected)
-            .map_or(Duration::ZERO, |start| now.saturating_duration_since(start));
-        self.exercises[index].active + running
+    pub fn break_playing(&mut self) -> bool {
+        self.last_key.take().is_some()
+    }
+
+    pub fn key_activity(&mut self, at: Instant) -> bool {
+        if !self.running()
+            || self.manually_paused
+            || self.input_since.is_some_and(|since| at < since)
+            || self.last_key.is_some_and(|last| at < last)
+        {
+            return false;
+        }
+        let progress = &mut self.exercises[self.selected];
+        if let Some(last) = self.last_key.replace(at) {
+            let gap = at - last;
+            if gap < PLAYING_IDLE {
+                progress.active += gap;
+            }
+        }
+        progress.played = true;
+        if progress.phase != PracticePhase::Complete {
+            progress.phase = PracticePhase::Active;
+        }
+        true
+    }
+
+    fn active(&self) -> Duration {
+        self.exercises.iter().map(|progress| progress.active).sum()
     }
 }
 
@@ -364,10 +398,10 @@ impl Progress {
         self.earlier + u32::from(self.completed)
     }
 
-    fn completion(&self, active: Duration) -> CompletionStatus {
+    fn completion(&self) -> CompletionStatus {
         if self.repetitions() >= u32::from(self.target) {
             CompletionStatus::Completed
-        } else if active.is_zero() && self.last_take == 0 {
+        } else if !self.played && self.repetitions() == 0 && self.last_take == 0 {
             CompletionStatus::NotStarted
         } else {
             CompletionStatus::Partial
@@ -427,6 +461,10 @@ mod tests {
             practice
                 .apply(action, at(seconds), || session("one"))
                 .unwrap();
+            if matches!(seconds, 0 | 5 | 9) {
+                practice.key_activity(at(seconds));
+                practice.key_activity(at(seconds + 1));
+            }
         }
         assert!(practice.snapshot(at(11)).session_running);
         assert_eq!(practice.snapshot(at(11)).repetitions_completed, 2);
@@ -434,18 +472,22 @@ mod tests {
         practice
             .apply(Start, at(13), || unreachable!("session is running"))
             .unwrap();
+        practice.key_activity(at(13));
+        practice.key_activity(at(14));
         practice.select(0, at(14));
         practice.select(1, at(15));
         assert_eq!(practice.snapshot(at(15)).phase, PracticePhase::Paused);
         practice
             .apply(Resume, at(17), || unreachable!("session is running"))
             .unwrap();
+        practice.key_activity(at(17));
+        practice.key_activity(at(18));
         practice
             .apply(Complete, at(18), || unreachable!("session is running"))
             .unwrap();
         let end = practice.snapshot(at(25));
         assert_eq!(end.session_us, 18_000_000);
-        assert_eq!(end.active_us, 6_000_000);
+        assert_eq!(end.active_us, 5_000_000);
         assert!(end.session_finished);
         assert_eq!(end.repetitions_completed, 1);
 
@@ -457,7 +499,7 @@ mod tests {
             record.ended_at.as_deref(),
             Some("2026-12-30T15:00:18.000000Z")
         );
-        assert_eq!(record.active_practice_us, 6_000_000);
+        assert_eq!(record.active_practice_us, 5_000_000);
         let exercises: Vec<_> = record
             .exercises
             .iter()
@@ -466,7 +508,7 @@ mod tests {
         assert_eq!(
             exercises,
             [
-                (4_000_000, CompletionStatus::Completed),
+                (3_000_000, CompletionStatus::Completed),
                 (2_000_000, CompletionStatus::Completed)
             ]
         );
@@ -506,11 +548,15 @@ mod tests {
         assert!(!practice.take_started("first", at(0)), "no session to join");
         practice.begin_take(at(0), || session("one"));
         assert_eq!(practice.snapshot(at(0)).phase, PracticePhase::Active);
+        practice.key_activity(at(0));
+        practice.key_activity(at(3));
         practice
             .apply(Pause, at(3), || unreachable!("session is running"))
             .unwrap();
         assert!(practice.take_started("first", at(5)));
         assert!(!practice.take_started("first", at(6)), "already active");
+        practice.key_activity(at(5));
+        practice.key_activity(at(7));
         assert_eq!(practice.snapshot(at(7)).active_us, 5_000_000);
 
         assert!(practice.take_saved("one", "first", 1));
@@ -520,6 +566,41 @@ mod tests {
         practice.begin_take(at(9), || session("two"));
         assert_eq!(practice.session_id(), Some("two"));
         assert_eq!(practice.last_take_number(), 0);
+    }
+
+    #[test]
+    fn playing_clock_bridges_short_rests_and_resumes_without_controls() {
+        let start = Instant::now();
+        let at = |seconds| start + Duration::from_secs(seconds);
+        let mut practice = Practice::new(&selection());
+        practice.apply(Start, at(0), || session("one")).unwrap();
+        assert_eq!(practice.snapshot(at(5)).active_us, 0);
+        for second in [5, 7, 12] {
+            assert!(practice.key_activity(at(second)));
+        }
+        assert_eq!(practice.snapshot(at(41)).recent_playing_us, 1_000_000);
+        assert_eq!(practice.snapshot(at(42)).recent_playing_us, 0);
+        assert_eq!(practice.snapshot(at(42)).active_us, 7_000_000);
+        assert!(practice.key_activity(at(42)));
+        assert!(practice.key_activity(at(44)));
+        assert_eq!(practice.snapshot(at(44)).active_us, 9_000_000);
+
+        practice.select(1, at(45));
+        assert!(!practice.key_activity(at(44)));
+        assert!(practice.key_activity(at(48)));
+        assert!(practice.key_activity(at(51)));
+        let second = practice.snapshot(at(51));
+        assert_eq!(second.exercise_active_us, 3_000_000);
+        assert_eq!(second.active_us, 12_000_000);
+
+        practice.select(0, at(53));
+        assert!(practice.key_activity(at(55)));
+        assert!(practice.key_activity(at(56)));
+        assert_eq!(practice.snapshot(at(56)).exercise_active_us, 10_000_000);
+        practice.apply(Pause, at(57), || unreachable!()).unwrap();
+        assert!(!practice.key_activity(at(58)));
+        assert_eq!(practice.snapshot(at(58)).recent_playing_us, 0);
+        assert_eq!(practice.snapshot(at(58)).active_us, 13_000_000);
     }
 
     #[test]

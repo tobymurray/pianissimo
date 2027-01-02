@@ -117,6 +117,7 @@ fn run_session(
     cfg: &Config,
     requests: &control::Requests,
     observed: &control::Observed,
+    playing: &control::Playing,
     last_saved: &mut Option<(PathBuf, Instant)>,
     capture: &mut exercise_capture::Capture,
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -125,7 +126,8 @@ fn run_session(
         cfg.high_note,
         cfg.hold,
     )));
-    let Some((connection, sysex)) = midi::Connection::open(&cfg.port_match, recorder.clone())?
+    let Some((connection, sysex)) =
+        midi::Connection::open(&cfg.port_match, recorder.clone(), playing.clone())?
     else {
         return Ok(());
     };
@@ -294,6 +296,7 @@ fn run_session(
         if shutdown || disconnected {
             requests.lock().unwrap().take();
             drop(connection);
+            playing.lock().unwrap().clear();
             if let Ok(worker) = worker {
                 let _ = worker.join();
             }
@@ -333,9 +336,15 @@ fn main() {
     install_signal_handlers();
     let requests = control::Requests::default();
     let observed = control::Observed::default();
+    let playing = control::Playing::default();
     observed.lock().unwrap().piano = pianissimo_domain::Piano::Disconnected;
     let (mut capture, capture_sender) = exercise_capture::Capture::new();
-    let _server = match control::Server::start(requests.clone(), capture_sender, observed.clone()) {
+    let _server = match control::Server::start(
+        requests.clone(),
+        capture_sender,
+        observed.clone(),
+        playing.clone(),
+    ) {
         Ok(server) => Some(server),
         Err(e) => {
             log(&format!("metronome socket unavailable: {e}"));
@@ -355,7 +364,14 @@ fn main() {
     ));
 
     while !SHUTDOWN.load(Ordering::SeqCst) {
-        if let Err(e) = run_session(&cfg, &requests, &observed, &mut last_saved, &mut capture) {
+        if let Err(e) = run_session(
+            &cfg,
+            &requests,
+            &observed,
+            &playing,
+            &mut last_saved,
+            &mut capture,
+        ) {
             log(&format!("session error: {e}"));
         }
         if SHUTDOWN.load(Ordering::SeqCst) {

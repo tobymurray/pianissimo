@@ -1,13 +1,16 @@
 //! One newline-delimited command and one JSON reply per local connection.
+use std::collections::VecDeque;
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, FileTypeExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::sync::{mpsc, Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use pianissimo_domain::{CaptureCommand, ContextUpdate, Recorder, STORED_LESSON_LIMIT};
+use pianissimo_domain::{
+    CaptureCommand, ContextUpdate, KeyActivity, Recorder, RecorderObservation, STORED_LESSON_LIMIT,
+};
 use piano_sysex::fp10::{Meter, Tempo, Volume};
 use serde_json::{json, Value};
 
@@ -22,6 +25,53 @@ const MAX_LINE: usize = STORED_LESSON_LIMIT;
 
 pub type Requests = Arc<Mutex<Option<mpsc::SyncSender<Request>>>>;
 pub type Observed = Arc<Mutex<Recorder>>;
+
+pub type Playing = Arc<Mutex<RecentKeys>>;
+
+pub struct RecentKeys {
+    generation: u128,
+    sequence: u64,
+    times: VecDeque<Instant>,
+}
+
+impl Default for RecentKeys {
+    fn default() -> Self {
+        Self {
+            generation: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos(),
+            sequence: 0,
+            times: VecDeque::with_capacity(256),
+        }
+    }
+}
+
+impl RecentKeys {
+    pub fn push(&mut self, at: Instant) {
+        if self.times.len() == 256 {
+            self.times.pop_front();
+        }
+        self.times.push_back(at);
+        self.sequence += 1;
+    }
+
+    pub fn clear(&mut self) {
+        self.times.clear();
+    }
+
+    fn snapshot(&self, now: Instant) -> KeyActivity {
+        KeyActivity {
+            generation: self.generation,
+            last_sequence: self.sequence,
+            ages_us: self
+                .times
+                .iter()
+                .map(|at| now.saturating_duration_since(*at).as_micros() as u64)
+                .collect(),
+        }
+    }
+}
 
 fn socket_path() -> io::Result<PathBuf> {
     if let Some(path) = std::env::var_os("PIANISSIMO_SOCKET") {
@@ -48,6 +98,7 @@ impl Server {
         requests: Requests,
         capture: mpsc::SyncSender<exercise_capture::Request>,
         observed: Observed,
+        playing: Playing,
     ) -> io::Result<Self> {
         let path = socket_path()?;
         let parent = path.parent().unwrap();
@@ -90,7 +141,7 @@ impl Server {
                 while !SHUTDOWN.load(std::sync::atomic::Ordering::SeqCst) {
                     match listener.accept() {
                         Ok((stream, _)) => {
-                            let _ = serve(stream, &requests, &capture, &observed);
+                            let _ = serve(stream, &requests, &capture, &observed, &playing);
                         }
                         Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
                             std::thread::sleep(Duration::from_millis(20));
@@ -200,11 +251,18 @@ fn serve(
     requests: &Requests,
     capture: &mpsc::SyncSender<exercise_capture::Request>,
     observed: &Observed,
+    playing: &Playing,
 ) -> io::Result<()> {
     let line = read_command(&mut stream);
     stream.set_write_timeout(Some(IO_TIMEOUT))?;
     if line.as_deref().is_ok_and(|line| line == "observe") {
-        return writeln!(stream, "{}", json!(&*observed.lock().unwrap()));
+        let recorder = observed.lock().unwrap().clone();
+        let key_activity = Some(playing.lock().unwrap().snapshot(Instant::now()));
+        let response = RecorderObservation {
+            recorder,
+            key_activity,
+        };
+        return writeln!(stream, "{}", serde_json::to_string(&response)?);
     }
     let recorder_command = line.as_deref().ok().and_then(|line| {
         Some(match line.split_once(' ')? {

@@ -4,7 +4,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use pianissimo_domain::{CaptureCommand, MetronomeCommand, Recorder};
+use pianissimo_domain::{CaptureCommand, MetronomeCommand, Recorder, RecorderObservation};
 use serde::Deserialize;
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
@@ -28,9 +28,27 @@ async fn exchange(path: &Path, command: &str, wait: Duration) -> io::Result<Stri
     .await?
 }
 
-pub async fn observe(path: &Path) -> io::Result<Recorder> {
+pub async fn observe(path: &Path) -> io::Result<RecorderObservation> {
     let line = exchange(path, "observe", Duration::from_secs(2)).await?;
     serde_json::from_str(&line).map_err(io::Error::other)
+}
+
+/// Collect any last notes from the current exercise before changing context.
+pub async fn collect_playing(app: &App) {
+    if !app
+        .model()
+        .practice
+        .snapshot(Instant::now())
+        .session_running
+    {
+        return;
+    }
+    let Ok(_guard) = app.instrument_lock.try_lock() else {
+        return;
+    };
+    if let Ok(Ok(observation)) = timeout(Duration::from_millis(120), observe(&app.daemon)).await {
+        app.model().observe_instrument(observation);
+    }
 }
 
 #[derive(Deserialize)]
@@ -77,7 +95,7 @@ pub async fn apply_exercise_tempo(app: &App) {
     let Some(bpm) = pending else { return };
     let result = apply(&app.daemon, MetronomeCommand::Tempo { bpm }).await;
     if let Ok(observed) = observe(&app.daemon).await {
-        app.model().observe_recorder(observed);
+        app.model().observe_instrument(observed);
     }
     if let Err(message) = result {
         app.failed(
@@ -118,7 +136,7 @@ pub async fn follow(app: App) {
             match observe(&app.daemon).await {
                 Ok(next) => {
                     missed = 0;
-                    app.model().observe_recorder(next);
+                    app.model().observe_instrument(next);
                     // The recorder's snapshot shows whether to try again.
                     let _ = sync_context(&app).await;
                     apply_exercise_tempo(&app).await;

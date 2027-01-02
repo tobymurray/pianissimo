@@ -255,12 +255,12 @@ async fn metronome(
     }
     if let Err(message) = instrument::apply(&app.daemon, command).await {
         let observed = instrument::observe(&app.daemon).await.unwrap_or_default();
-        app.model().observe_recorder(observed);
+        app.model().observe_instrument(observed);
         app.failed("metronome", &message);
         return Err(Failure(StatusCode::SERVICE_UNAVAILABLE, message));
     }
     if let Ok(observed) = instrument::observe(&app.daemon).await {
-        app.model().observe_recorder(observed);
+        app.model().observe_instrument(observed);
     }
     Ok(StatusCode::NO_CONTENT)
 }
@@ -291,6 +291,7 @@ async fn clear_lesson(State(app): State<App>) -> Result<Json<LessonSelection>> {
 }
 
 async fn set_selection(app: App, selection: LessonSelection) -> Result<Json<LessonSelection>> {
+    instrument::collect_playing(&app).await;
     tokio::task::spawn_blocking(move || {
         app.model()
             .select(selection.clone(), true)
@@ -319,6 +320,7 @@ async fn navigate(
     body: CheckedJson<Navigation>,
 ) -> Result<Json<LessonSelection>> {
     let Navigation { direction } = parse(body)?;
+    instrument::collect_playing(&app).await;
     tokio::task::spawn_blocking(move || {
         let mut model = app.model();
         let mut selection = model.selection.clone();
@@ -350,6 +352,12 @@ async fn practice(
     body: CheckedJson<PracticeAction>,
 ) -> Result<Json<pianissimo_domain::PracticeState>> {
     let action = parse(body)?;
+    if matches!(
+        action,
+        PracticeAction::Pause | PracticeAction::Complete | PracticeAction::FinishSession
+    ) {
+        instrument::collect_playing(&app).await;
+    }
     let mut model = app.model();
     let state = model.practice(action).map_err(|message| {
         model.publish(pianissimo_domain::Event::OperationFailed {
@@ -389,12 +397,15 @@ async fn capture(State(app): State<App>, body: CheckedJson<CaptureCommand>) -> R
     let observed = instrument::observe(&app.daemon).await.ok();
     if let (Err(_), Some(before)) = (&result, before) {
         // A lost reply can still mean that the take started.
-        if !observed.as_ref().is_some_and(|recorder| recorder.recording) {
+        if !observed
+            .as_ref()
+            .is_some_and(|observation| observation.recorder.recording)
+        {
             app.model().cancel_take(before);
         }
     }
     if let Some(observed) = observed {
-        app.model().observe_recorder(observed);
+        app.model().observe_instrument(observed);
     }
     if let Err(message) = result {
         app.failed("capture", &message);

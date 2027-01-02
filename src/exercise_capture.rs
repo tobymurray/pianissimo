@@ -334,7 +334,7 @@ mod tests {
         let practice = capture.finish(at(45)).unwrap();
         assert_eq!(practice.link().exercise_id, "scale");
         assert_eq!(practice.at_start.session_elapsed_us, 65_000_000);
-        assert_eq!(practice.at_start.active_practice_us, 45_000_000);
+        assert_eq!(practice.at_start.active_practice_us, 40_000_000);
         assert_eq!(practice.at_start.completed_repetitions, 1);
         assert_eq!(practice.at_stop.session_elapsed_us, 90_000_000);
         assert_eq!(practice.at_stop.active_practice_us, 60_000_000);

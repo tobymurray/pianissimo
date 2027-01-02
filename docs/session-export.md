@@ -37,13 +37,14 @@ IDs are unique and derive from the local time at which each began.
 | `status` | `finished`, `in_progress` when exported before the end, or `interrupted` when the service stopped first |
 | `started_at`, `ended_at` | Session boundaries. `ended_at` is `null` while the session is in progress, or if the service stopped without warning |
 | `elapsed_us` | Time from start to end, including pauses |
-| `active_practice_us` | Time with the practice clock running. Recording starts this clock |
+| `active_practice_us` | Playing time measured from MIDI key events on the selected exercise. Gaps of 30 seconds or more are excluded |
 | `exercises` | Results for every exercise in the lesson, in order |
 | `takes` | Saved takes in the order they were recorded |
 
 An interrupted session can report clocks from its last saved change. A session
-left running without a recording or practice action for two hours is finished as
-of its last activity.
+left running without playing, recording, or a practice action for two hours is
+finished as of its last activity. Playing time resumes on the next key event
+after an automatic pause.
 
 | Field in `exercises` | Meaning |
 | --- | --- |

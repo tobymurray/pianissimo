@@ -62,16 +62,21 @@ agent access.
 
 The saved lesson and exercise selection are shared across connected clients
 and survive a web-service restart. A first launch opens the example warm-up.
-Clearing the lesson persists an empty selection. The session and active-practice clocks sit beside the lesson name. Starting
-practice or a recording starts both clocks. Pause stops only the
-active clock. Completing a repetition stops active time until the next
-repetition starts. Navigation preserves the current session and repetition
-counts and pauses active time. A repetition target set after a session has ended
-applies to the next one. Finishing all exercises or choosing **End
-session** stops both clocks. A session also ends when the lesson is replaced or
-cleared, when the web service stops, or after two hours without a recording or
-practice action. In the last case it ends at the time of the last activity.
-A new session starts with fresh progress.
+Clearing the lesson persists an empty selection. The clocks beside the lesson
+name show elapsed session time and playing time for the selected exercise.
+Once a session is open, MIDI key presses and releases drive the playing clock.
+Gaps shorter than 30 seconds count when the next key event arrives. After
+30 seconds of inactivity, the entire break is excluded and the clock resumes
+automatically on the next key event. **Pause** and **Resume** are available for
+an explicit break. Navigation preserves the total for each exercise and starts
+a fresh playing interval on the new visit.
+
+A repetition target set after a session has ended applies to the next one.
+Finishing all exercises or choosing **End session** stops both clocks. A
+session also ends when the lesson is replaced or cleared, when the web service
+stops, or after two hours without playing, recording, or a practice action.
+In the last case it ends at the time of the last activity. A new session
+starts with fresh progress.
 
 On the last exercise, **Next exercise** becomes **Finish**. It opens a closing
 screen that lists each exercise as played, with its active time, or not played.
@@ -83,7 +88,7 @@ Choose **Load lesson** on the closing screen, or on the Practice page when no le
 pick a JSON file from the device. The page checks it, says what is wrong if it can't be used,
 and shows its exercises before **Use this lesson** replaces the current one. That ends an open
 session and keeps its recordings. The button waits while a take is recording. A lesson without
-[assessment targets](session-export.md#assessment-targets) works, but its takes can't be compared with it.
+[assessment targets](session-export.md) works, but its takes can't be compared with it.
 
 Pianissimo sets the FP-10 to the exercise's target BPM when you load a
 lesson, change exercises, or reconnect the piano. It waits if a take is
@@ -105,8 +110,8 @@ exercise where it began. The most recent take remains available for review
 across browser reloads and web-service restarts. A recorder restart leaves the
 files saved and clears the review prompt.
 
-**Record** starts a session if none is running and resumes the active clock, so
-one tap is enough. During a session, the A0 gesture on the piano does the same
+**Record** starts a session if none is running and enables note-driven timing,
+so one tap is enough. During a session, the A0 gesture on the piano does the same
 for a selected exercise with `"recording": true`. A gesture recording outside a
 session, or on any other exercise, is saved without an exercise.
 
@@ -235,7 +240,7 @@ curl -fsS -H 'Content-Type: application/json' \
 | `PUT /lesson` | Validated lesson JSON, selects its first exercise and starts fresh progress |
 | `DELETE /lesson` | Clear the lesson and current practice progress |
 | `POST /lesson/navigation` | `{"direction":"next"}` or `{"direction":"previous"}` |
-| `GET /practice` | Authoritative phase, `session_us` and `active_us` clocks in microseconds, and repetitions |
+| `GET /practice` | Practice phase, elapsed `session_us`, session-wide playing `active_us`, current `exercise_active_us`, remaining activity indicator time in `recent_playing_us`, and repetitions |
 | `POST /practice` | `{"action":"start"}`, `pause`, `resume`, `complete` (one repetition), `finish_session`, `{"action":"repetitions","count":5}`, or `{"action":"comment","exercise_id":"…","comment":"…"}` |
 | `POST /metronome` | Tagged JSON commands `running` with `running`, `tempo` with `bpm`, `adjust_tempo` with `delta`, `meter` with `meter`, `volume` with `volume`, or `target` with `bpm` and `meter`. Success is HTTP 204 after instrument readback. |
 | `GET /recordings` | Recent recording metadata and stable IDs |
