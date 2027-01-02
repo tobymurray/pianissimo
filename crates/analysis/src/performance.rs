@@ -26,6 +26,7 @@ pub struct Performance {
     /// Intervals with the damper pedal down.
     pub damper: Vec<(f64, f64)>,
     pub elapsed_us: f64,
+    pub pedal_used: bool,
 }
 
 impl Performance {
@@ -43,6 +44,11 @@ impl Performance {
             .get(&DAMPER)
             .is_some_and(|value| *value >= PEDAL_DOWN)
             .then_some(0.0);
+        let is_pedal = |number: u8| matches!(number, 64 | 66 | 67);
+        let mut pedal_used = metadata
+            .pedals_at_start
+            .iter()
+            .any(|(&number, &value)| is_pedal(number) && value > 0);
         let mut ticks = 0_u64;
         for event in track {
             ticks += u64::from(event.delta.as_int());
@@ -51,6 +57,9 @@ impl Performance {
             };
             let at =
                 (metadata.midi_zero_offset_us + ticks * u64::from(metadata.midi_tick_us)) as f64;
+            if let MidiMessage::Controller { controller, value } = message {
+                pedal_used |= is_pedal(controller.as_int()) && value.as_int() > 0;
+            }
             let released = match message {
                 MidiMessage::NoteOn { key, vel } if vel.as_int() > 0 => {
                     let key = (channel.as_int(), key.as_int());
@@ -93,6 +102,7 @@ impl Performance {
             notes,
             damper,
             elapsed_us,
+            pedal_used,
         })
     }
 

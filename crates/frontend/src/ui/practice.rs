@@ -135,6 +135,8 @@ pub fn Practice(live: Live, metronome_pending: RwSignal<bool>) -> impl IntoView 
                     return ().into_any();
                 };
                 let tempo = exercise.tempo;
+                let practice_ceiling = exercise.practice_ceiling_seconds;
+                let check_in = exercise.check_in.is_some();
                 let meter = exercise.meter.clone();
                 let unsupported_meter = meter.as_deref().is_some_and(|meter| !METERS.contains(&meter));
                 let has_target = !unsupported_meter && (tempo.is_some() || meter.is_some());
@@ -208,8 +210,11 @@ pub fn Practice(live: Live, metronome_pending: RwSignal<bool>) -> impl IntoView 
                             }}
                         </header>
                         {(!instructions.is_empty()).then(|| view! { <p class="instructions">{instructions}</p> })}
+                        {practice_ceiling.map(|seconds| view! {
+                            <p class="practice-ceiling">{format!("Practice ceiling · {}:{:02}", seconds / 60, seconds % 60)}</p>
+                        })}
                         {content.map(exercise_content)}
-                        <SessionControls live pending error capture />
+                        <SessionControls live pending error capture check_in />
                         <SessionNotes live exercise_id=exercise.id.unwrap_or_default() />
                         {(index == 0 && !lesson.instructions.trim().is_empty()).then(|| view! {
                             <details class="lesson-notes">
@@ -299,6 +304,7 @@ fn SessionControls(
     pending: RwSignal<bool>,
     error: RwSignal<Option<String>>,
     capture: CaptureUi,
+    check_in: bool,
 ) -> impl IntoView {
     let disabled = move || !live.connected.get() || pending.get();
     let send = move |action| operation("/practice", action, pending, error);
@@ -328,7 +334,7 @@ fn SessionControls(
                 <button class="primary" disabled=disabled on:click=move |_| send(primary().1)>
                     {move || primary().0}
                 </button>
-                <Show when=move || !finished() && matches!(phase(), PracticePhase::Active | PracticePhase::Paused)>
+                <Show when=move || !check_in && !finished() && matches!(phase(), PracticePhase::Active | PracticePhase::Paused)>
                     <button disabled=disabled on:click=move |_| send(PracticeAction::Complete)>"Complete repetition"</button>
                 </Show>
                 <Show when=move || live.practice.with(|(p, _)| p.session_running)>
@@ -339,6 +345,7 @@ fn SessionControls(
                     <span class="complete" role="status">"Exercise complete"</span>
                 </Show>
             </div>
+            <Show when=move || !check_in>
             <div class="practice-repetitions">
                 <label for="repetitions">"Repetitions"</label>
                 <div class="repetition-step">
@@ -357,6 +364,7 @@ fn SessionControls(
                         } />
                 </div>
             </div>
+            </Show>
         </div>
     }
 }

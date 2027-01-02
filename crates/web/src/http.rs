@@ -80,6 +80,16 @@ pub struct Access {
 pub fn router(app: App, assets: &Path, access: Access) -> Router {
     let api = Router::new()
         .route("/state", get(snapshot))
+        .route("/competencies", get(competency_catalog))
+        .route("/competencies/profile", get(competency_profile))
+        .route("/competencies/launch", post(launch_check_in))
+        .route("/competencies/instructor", post(import_instructor))
+        .route("/competencies/comfort", post(report_comfort))
+        .route("/competencies/{skill_id}", get(competency_detail))
+        .route(
+            "/competencies/syllabuses/{board}/{level}",
+            get(syllabus_checklist),
+        )
         .route("/events", get(events))
         .route("/metronome", post(metronome))
         .route(
@@ -274,6 +284,10 @@ async fn load_lesson(
     body: CheckedJson<Lesson>,
 ) -> Result<Json<LessonSelection>> {
     let mut lesson = parse(body)?;
+    lesson.validate().map_err(invalid)?;
+    crate::competencies::curriculum()
+        .prepare_lesson(&mut lesson)
+        .map_err(invalid)?;
     lesson.validate().map_err(invalid)?;
     lesson.assign_ids();
     set_selection(
@@ -496,4 +510,131 @@ async fn download_recording(
             .insert(header::CONTENT_TYPE, HeaderValue::from_static(mime));
     }
     Ok(response)
+}
+
+async fn competency_catalog(
+    State(app): State<App>,
+) -> Result<Json<crate::competencies::Catalog<'static>>> {
+    tokio::task::spawn_blocking(move || crate::competencies::Catalog::new(&app.sessions))
+        .await
+        .map_err(internal)?
+        .map(Json)
+        .map_err(internal)
+}
+
+async fn competency_detail(
+    State(app): State<App>,
+    Param(id): Param<String>,
+) -> Result<Json<crate::competencies::Detail<'static>>> {
+    tokio::task::spawn_blocking(move || crate::competencies::Detail::new(&app.sessions, &id))
+        .await
+        .map_err(internal)?
+        .map_err(internal)?
+        .map(Json)
+        .ok_or_else(not_found)
+}
+
+async fn competency_profile(State(app): State<App>) -> Result<Response> {
+    let profile =
+        tokio::task::spawn_blocking(move || crate::competencies::profile(&app.sessions, None))
+            .await
+            .map_err(internal)?
+            .map_err(internal)?;
+    Ok((
+        [(
+            header::CONTENT_DISPOSITION,
+            r#"attachment; filename="pianissimo-competencies.json""#,
+        )],
+        Json(crate::competencies::compact(profile)),
+    )
+        .into_response())
+}
+
+async fn launch_check_in(
+    State(app): State<App>,
+    body: CheckedJson<crate::competencies::Launch>,
+) -> Result<Json<LessonSelection>> {
+    let launch = parse(body)?;
+    let skill = crate::competencies::skills()
+        .iter()
+        .find(|skill| skill.id == launch.skill_id)
+        .ok_or_else(not_found)?;
+    let challenge = crate::competencies::curriculum()
+        .challenge(skill, launch.purpose, launch.tempo_bpm)
+        .map_err(invalid)?;
+    let lesson = challenge.lesson(skill, launch.tempo_bpm);
+    lesson.validate().map_err(invalid)?;
+    let _command = app.command_lock.lock().await;
+    let _instrument = app.instrument_lock.lock().await;
+    let selection = LessonSelection {
+        lesson: Some(lesson),
+        exercise_index: 0,
+    };
+    let app = app.clone();
+    tokio::task::spawn_blocking(move || {
+        let mut model = app.model();
+        if model.recorder.recording || model.practice.snapshot(Instant::now()).session_running {
+            return Err(conflict(
+                "Finish the current session before launching a check-in.",
+            ));
+        }
+        model.select(selection.clone(), true).map_err(internal)?;
+        Ok(Json(selection))
+    })
+    .await
+    .map_err(internal)?
+}
+
+async fn import_instructor(
+    State(app): State<App>,
+    body: CheckedJson<pianissimo_domain::competency::InstructorAssessment>,
+) -> Result<StatusCode> {
+    let assessment = parse(body)?;
+    let _guard = app.competency_lock.lock().await;
+    tokio::task::spawn_blocking(move || {
+        crate::competencies::import_assessment(&app.sessions, assessment)
+    })
+    .await
+    .map_err(internal)?
+    .map_err(invalid)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn report_comfort(
+    State(app): State<App>,
+    body: CheckedJson<pianissimo_domain::competency::ComfortReport>,
+) -> Result<StatusCode> {
+    let report = parse(body)?;
+    let _guard = app.competency_lock.lock().await;
+    tokio::task::spawn_blocking(move || crate::competencies::report_comfort(&app.sessions, report))
+        .await
+        .map_err(internal)?
+        .map_err(invalid)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn syllabus_checklist(
+    State(app): State<App>,
+    Param((board_id, level_id)): Param<(String, String)>,
+) -> Result<Json<pianissimo_domain::competency::syllabus::Checklist>> {
+    tokio::task::spawn_blocking(move || {
+        let boards = pianissimo_domain::competency::syllabus::boards();
+        let board = boards
+            .iter()
+            .find(|board| board.id == board_id)
+            .ok_or_else(not_found)?;
+        let level = board
+            .levels
+            .iter()
+            .find(|level| level.id == level_id)
+            .ok_or_else(not_found)?;
+        let profile = crate::competencies::profile(&app.sessions, None).map_err(internal)?;
+        Ok(Json(board.checklist(
+            level,
+            crate::competencies::skills(),
+            &profile,
+        )))
+    })
+    .await
+    .map_err(internal)?
 }

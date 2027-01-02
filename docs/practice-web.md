@@ -1,5 +1,8 @@
 # Pianissimo practice interface
 
+Open **Competencies** to browse curriculum coverage, launch check-ins, and
+export a learner profile. [Competency curriculum](competency.md)
+
 ## Install and open
 
 Build on the workstation with Rust, the AArch64 linker, the

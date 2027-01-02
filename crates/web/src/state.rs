@@ -29,6 +29,7 @@ pub struct App {
     pub sessions: Store,
     pub instrument_lock: Arc<AsyncMutex<()>>,
     pub command_lock: Arc<AsyncMutex<()>>,
+    pub competency_lock: Arc<AsyncMutex<()>>,
     /// Signals that the session changed and needs saving and sending to the recorder.
     pub session_changed: Arc<Notify>,
     save_lock: Arc<AsyncMutex<()>>,
@@ -89,6 +90,7 @@ impl App {
             sessions,
             instrument_lock: Arc::new(AsyncMutex::new(())),
             command_lock: Arc::new(AsyncMutex::new(())),
+            competency_lock: Arc::new(AsyncMutex::new(())),
             session_changed,
             save_lock: Arc::new(AsyncMutex::new(())),
         })

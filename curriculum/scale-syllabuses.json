@@ -1,0 +1,196 @@
+[
+  {
+    "id": "abrsm",
+    "label": "ABRSM",
+    "edition": "Piano Practical Grades 2027–2028",
+    "pace": "guide",
+    "source": "https://www.abrsm.org/sites/default/files/2026-06/Piano%20Practical%20Grades%20Qualification%20Specification%202027%20%26%202028.pdf",
+    "levels": [
+      {"id": "initial", "label": "Initial Grade", "page": 21, "bpm": 54, "notes_per_beat": 2, "beat": "quarter", "groups": [
+        {"id": "major", "keys": ["C"], "forms": ["major"], "hands": "separate", "span": 1, "pattern": "similar", "articulation": "legato"},
+        {"id": "minor", "keys": ["D"], "forms": ["natural-minor", "harmonic-minor", "melodic-minor"], "hands": "separate", "span": 1, "pattern": "similar", "articulation": "legato"},
+        {"id": "contrary", "keys": ["C"], "forms": ["major"], "hands": "both", "span": 0, "pattern": "contrary", "articulation": "legato"}
+      ]},
+      {"id": "1", "label": "Grade 1", "page": 24, "bpm": 60, "notes_per_beat": 2, "beat": "quarter", "groups": [
+        {"id": "major-together", "keys": ["C"], "forms": ["major"], "hands": "both", "span": 1, "pattern": "similar", "articulation": "legato"},
+        {"id": "major-separate", "keys": ["G", "F"], "forms": ["major"], "hands": "separate", "span": 2, "pattern": "similar", "articulation": "legato"},
+        {"id": "minor", "keys": ["A", "D"], "forms": ["natural-minor", "harmonic-minor", "melodic-minor"], "hands": "separate", "span": 2, "pattern": "similar", "articulation": "legato"},
+        {"id": "contrary", "keys": ["C"], "forms": ["major"], "hands": "both", "span": 1, "pattern": "contrary", "articulation": "legato"}
+      ]},
+      {"id": "2", "label": "Grade 2", "page": 27, "bpm": 66, "notes_per_beat": 2, "beat": "quarter", "groups": [
+        {"id": "major-together", "keys": ["G", "F"], "forms": ["major"], "hands": "both", "span": 2, "pattern": "similar", "articulation": "legato"},
+        {"id": "minor-together", "keys": ["A", "D"], "forms": ["natural-minor", "harmonic-minor", "melodic-minor"], "hands": "both", "span": 2, "pattern": "similar", "articulation": "legato"},
+        {"id": "major-separate", "keys": ["D", "A"], "forms": ["major"], "hands": "separate", "span": 2, "pattern": "similar", "articulation": "legato"},
+        {"id": "minor-separate", "keys": ["E", "G"], "forms": ["natural-minor", "harmonic-minor", "melodic-minor"], "hands": "separate", "span": 2, "pattern": "similar", "articulation": "legato"},
+        {"id": "contrary", "keys": ["C"], "forms": ["major"], "hands": "both", "span": 2, "pattern": "contrary", "articulation": "legato"},
+        {"id": "chromatic", "keys": ["D"], "forms": ["chromatic"], "hands": "separate", "span": 1, "pattern": "similar", "articulation": "legato"}
+      ]},
+      {"id": "3", "label": "Grade 3", "page": 30, "bpm": 80, "notes_per_beat": 2, "beat": "quarter", "groups": [
+        {"id": "major-together", "keys": ["D", "A"], "forms": ["major"], "hands": "both", "span": 2, "pattern": "similar", "articulation": "legato"},
+        {"id": "minor-together", "keys": ["E", "G"], "forms": ["harmonic-minor", "melodic-minor"], "hands": "both", "span": 2, "pattern": "similar", "articulation": "legato"},
+        {"id": "major-separate", "keys": ["B♭", "E♭"], "forms": ["major"], "hands": "separate", "span": 2, "pattern": "similar", "articulation": "legato"},
+        {"id": "minor-separate", "keys": ["B", "C"], "forms": ["harmonic-minor", "melodic-minor"], "hands": "separate", "span": 2, "pattern": "similar", "articulation": "legato"},
+        {"id": "contrary", "keys": ["E"], "forms": ["major"], "hands": "both", "span": 2, "pattern": "contrary", "articulation": "legato"},
+        {"id": "chromatic-contrary", "keys": ["D"], "forms": ["chromatic"], "hands": "both", "span": 1, "pattern": "contrary", "articulation": "legato"}
+      ]},
+      {"id": "4", "label": "Grade 4", "page": 33, "bpm": 100, "notes_per_beat": 2, "beat": "quarter", "groups": [
+        {"id": "major-together", "keys": ["B♭", "E♭"], "forms": ["major"], "hands": "both", "span": 2, "pattern": "similar", "articulation": "legato"},
+        {"id": "minor-together", "keys": ["B", "C"], "forms": ["harmonic-minor", "melodic-minor"], "hands": "both", "span": 2, "pattern": "similar", "articulation": "legato"},
+        {"id": "major-separate", "keys": ["B", "F♯", "A♭"], "forms": ["major"], "hands": "separate", "span": 2, "pattern": "similar", "articulation": "legato"},
+        {"id": "minor-separate", "keys": ["F♯", "F"], "forms": ["harmonic-minor", "melodic-minor"], "hands": "separate", "span": 2, "pattern": "similar", "articulation": "legato"},
+        {"id": "contrary-major", "keys": ["E♭"], "forms": ["major"], "hands": "both", "span": 2, "pattern": "contrary", "articulation": "legato"},
+        {"id": "contrary-minor", "keys": ["C"], "forms": ["harmonic-minor"], "hands": "both", "span": 2, "pattern": "contrary", "articulation": "legato"},
+        {"id": "chromatic", "keys": ["F♯"], "forms": ["chromatic"], "hands": "both", "span": 2, "pattern": "similar", "articulation": "legato"}
+      ]},
+      {"id": "5", "label": "Grade 5", "page": 36, "bpm": 60, "notes_per_beat": 4, "beat": "half", "groups": [
+        {"id": "major", "keys": ["A", "E", "B", "F♯", "D♭"], "forms": ["major"], "hands": "both", "span": 2, "pattern": "similar", "articulation": "legato"},
+        {"id": "minor", "keys": ["F♯", "C♯", "G♯", "E♭", "B♭"], "forms": ["harmonic-minor", "melodic-minor"], "hands": "both", "span": 2, "pattern": "similar", "articulation": "legato"},
+        {"id": "staccato-major", "keys": ["A♭"], "forms": ["major"], "hands": "separate", "span": 2, "pattern": "similar", "articulation": "staccato"},
+        {"id": "staccato-minor", "keys": ["F"], "forms": ["harmonic-minor", "melodic-minor"], "hands": "separate", "span": 2, "pattern": "similar", "articulation": "staccato"},
+        {"id": "contrary-major", "keys": ["D♭"], "forms": ["major"], "hands": "both", "span": 2, "pattern": "contrary", "articulation": "legato"},
+        {"id": "contrary-minor", "keys": ["C♯"], "forms": ["harmonic-minor"], "hands": "both", "span": 2, "pattern": "contrary", "articulation": "legato"},
+        {"id": "chromatic-contrary", "keys": ["F♯(LH)/A♯(RH)"], "forms": ["chromatic"], "hands": "both", "span": 2, "pattern": "contrary_offset", "articulation": "legato"}
+      ]},
+      {"id": "6", "label": "Grade 6", "page": 39, "bpm": 72, "notes_per_beat": 4, "beat": "half", "groups": [
+        {"id": "major", "keys": ["D", "F", "A♭", "B"], "forms": ["major"], "hands": "both", "span": 4, "pattern": "similar", "articulation": "either"},
+        {"id": "harmonic", "keys": ["D", "F", "G♯", "B"], "forms": ["harmonic-minor"], "hands": "both", "span": 4, "pattern": "similar", "articulation": "either"},
+        {"id": "melodic", "keys": ["D", "F", "G♯", "B"], "forms": ["melodic-minor"], "hands": "both", "span": 4, "pattern": "similar", "articulation": "either"},
+        {"id": "contrary-major", "keys": ["D", "F", "A♭", "B"], "forms": ["major"], "hands": "both", "span": 2, "pattern": "contrary", "articulation": "legato"},
+        {"id": "contrary-minor", "keys": ["D", "F", "G♯", "B"], "forms": ["harmonic-minor"], "hands": "both", "span": 2, "pattern": "contrary", "articulation": "legato"},
+        {"id": "chromatic", "keys": ["G♯", "B"], "forms": ["chromatic"], "hands": "both", "span": 4, "pattern": "similar", "articulation": "either"}
+      ]},
+      {"id": "7", "label": "Grade 7", "page": 42, "bpm": 80, "notes_per_beat": 4, "beat": "half", "groups": [
+        {"id": "major", "keys": ["D♭", "E", "G", "B♭"], "forms": ["major"], "hands": "both", "span": 4, "pattern": "similar", "articulation": "either"},
+        {"id": "harmonic", "keys": ["C♯", "E", "G", "B♭"], "forms": ["harmonic-minor"], "hands": "both", "span": 4, "pattern": "similar", "articulation": "either"},
+        {"id": "melodic", "keys": ["C♯", "E", "G", "B♭"], "forms": ["melodic-minor"], "hands": "both", "span": 4, "pattern": "similar", "articulation": "either"},
+        {"id": "contrary-major", "keys": ["D♭", "E", "G", "B♭"], "forms": ["major"], "hands": "both", "span": 2, "pattern": "contrary", "articulation": "either"},
+        {"id": "contrary-minor", "keys": ["C♯", "E", "G", "B♭"], "forms": ["harmonic-minor"], "hands": "both", "span": 2, "pattern": "contrary", "articulation": "either"},
+        {"id": "apart-major", "keys": ["D♭", "E", "G", "B♭"], "forms": ["major"], "hands": "both", "span": 4, "pattern": "thirds_apart", "articulation": "either", "bpm": 60},
+        {"id": "apart-minor", "keys": ["C♯", "E", "G", "B♭"], "forms": ["harmonic-minor"], "hands": "both", "span": 4, "pattern": "thirds_apart", "articulation": "either", "bpm": 60},
+        {"id": "legato-thirds", "keys": ["G"], "forms": ["major"], "hands": "separate", "span": 2, "pattern": "double_thirds", "articulation": "legato", "bpm": 46},
+        {"id": "staccato-thirds", "keys": ["G"], "forms": ["major"], "hands": "separate", "span": 2, "pattern": "double_thirds", "articulation": "staccato", "bpm": 54},
+        {"id": "chromatic-contrary", "keys": ["C♯(LH)/E(RH)"], "forms": ["chromatic"], "hands": "both", "span": 2, "pattern": "contrary_offset", "articulation": "either"}
+      ]},
+      {"id": "8", "label": "Grade 8", "page": 45, "bpm": 88, "notes_per_beat": 4, "beat": "half", "groups": [
+        {"id": "major", "keys": ["C", "E♭", "F♯", "A"], "forms": ["major"], "hands": "both", "span": 4, "pattern": "similar", "articulation": "either"},
+        {"id": "harmonic", "keys": ["C", "E♭", "F♯", "A"], "forms": ["harmonic-minor"], "hands": "both", "span": 4, "pattern": "similar", "articulation": "either"},
+        {"id": "melodic", "keys": ["C", "E♭", "F♯", "A"], "forms": ["melodic-minor"], "hands": "both", "span": 4, "pattern": "similar", "articulation": "either"},
+        {"id": "contrary-major", "keys": ["C", "E♭", "F♯", "A"], "forms": ["major"], "hands": "both", "span": 2, "pattern": "contrary", "articulation": "either"},
+        {"id": "contrary-minor", "keys": ["C", "E♭", "F♯", "A"], "forms": ["harmonic-minor"], "hands": "both", "span": 2, "pattern": "contrary", "articulation": "either"},
+        {"id": "apart-major", "keys": ["C", "E♭", "F♯", "A"], "forms": ["major"], "hands": "both", "span": 4, "pattern": "sixths_apart", "articulation": "either", "bpm": 60},
+        {"id": "apart-minor", "keys": ["C", "E♭", "F♯", "A"], "forms": ["harmonic-minor"], "hands": "both", "span": 4, "pattern": "sixths_apart", "articulation": "either", "bpm": 60},
+        {"id": "legato-thirds", "keys": ["E♭"], "forms": ["major"], "hands": "separate", "span": 2, "pattern": "double_thirds", "articulation": "legato", "bpm": 52},
+        {"id": "staccato-sixths", "keys": ["C"], "forms": ["major"], "hands": "separate", "span": 2, "pattern": "double_sixths", "articulation": "staccato", "bpm": 54},
+        {"id": "chromatic-sixth", "keys": ["E♭(LH)/C(RH)"], "forms": ["chromatic"], "hands": "both", "span": 4, "pattern": "sixths_apart", "articulation": "either", "bpm": 60},
+        {"id": "whole-tone", "keys": ["E♭", "C"], "forms": ["whole-tone"], "hands": "both", "span": 4, "pattern": "similar", "articulation": "either"}
+      ]}
+    ]
+  },
+  {
+    "id": "rcm",
+    "label": "RCM",
+    "edition": "Piano Syllabus 2022",
+    "pace": "minimum_guide",
+    "source": "https://rcmusic-kentico-cdn.s3.amazonaws.com/rcm/media/main/about%20us/rcm%20publishing/piano-syllabus-2022-edition.pdf",
+    "errata": "https://teacherportal.rcmusic.com/Resources/Syllabus-Piano",
+    "levels": [
+      {"id": "prep-a", "label": "Preparatory A", "page": 9, "bpm": 100, "notes_per_beat": 1, "beat": "quarter", "groups": [
+        {"id": "legato-major", "keys": ["C", "G", "D"], "forms": ["major"], "hands": "separate", "span": 0, "pattern": "pentascale", "articulation": "legato"},
+        {"id": "legato-natural-minor", "keys": ["A"], "forms": ["natural-minor"], "hands": "separate", "span": 0, "pattern": "pentascale", "articulation": "legato"},
+        {"id": "staccato-major", "keys": ["C", "G", "D"], "forms": ["major"], "hands": "separate", "span": 0, "pattern": "pentascale", "articulation": "staccato"},
+        {"id": "staccato-natural-minor", "keys": ["A"], "forms": ["natural-minor"], "hands": "separate", "span": 0, "pattern": "pentascale", "articulation": "staccato"}
+      ]},
+      {"id": "prep-b", "label": "Preparatory B", "page": 14, "bpm": 60, "notes_per_beat": 2, "beat": "quarter", "groups": [
+        {"id": "legato-major", "keys": ["D", "A", "F"], "forms": ["major"], "hands": "separate", "span": 0, "pattern": "pentascale", "articulation": "legato"},
+        {"id": "legato-natural-minor", "keys": ["E", "D"], "forms": ["natural-minor"], "hands": "separate", "span": 0, "pattern": "pentascale", "articulation": "legato"},
+        {"id": "staccato-major", "keys": ["D", "A", "F"], "forms": ["major"], "hands": "separate", "span": 0, "pattern": "pentascale", "articulation": "staccato"},
+        {"id": "staccato-natural-minor", "keys": ["E", "D"], "forms": ["natural-minor"], "hands": "separate", "span": 0, "pattern": "pentascale", "articulation": "staccato"},
+        {"id": "major", "keys": ["C", "G"], "forms": ["major"], "hands": "separate", "span": 1, "pattern": "similar", "articulation": "legato"},
+        {"id": "minor", "keys": ["A"], "forms": ["natural-minor"], "hands": "separate", "span": 1, "pattern": "similar", "articulation": "legato"},
+        {"id": "contrary", "keys": ["C"], "forms": ["major"], "hands": "both", "span": 1, "pattern": "contrary", "articulation": "legato"}
+      ]},
+      {"id": "1", "label": "Level 1", "page": 19, "bpm": 69, "notes_per_beat": 2, "beat": "quarter", "groups": [
+        {"id": "major", "keys": ["C", "G", "F"], "forms": ["major"], "hands": "separate", "span": 2, "pattern": "similar", "articulation": "legato"},
+        {"id": "natural", "keys": ["A", "E", "D"], "forms": ["natural-minor"], "hands": "separate", "span": 2, "pattern": "similar", "articulation": "legato"},
+        {"id": "harmonic", "keys": ["A", "E", "D"], "forms": ["harmonic-minor"], "hands": "separate", "span": 2, "pattern": "similar", "articulation": "legato"},
+        {"id": "contrary", "keys": ["C"], "forms": ["major"], "hands": "both", "span": 2, "pattern": "contrary", "articulation": "legato"},
+        {"id": "chromatic", "keys": ["C"], "forms": ["chromatic"], "hands": "separate", "span": 1, "pattern": "similar", "articulation": "legato"}
+      ]},
+      {"id": "2", "label": "Level 2", "page": 25, "bpm": 80, "notes_per_beat": 2, "beat": "quarter", "groups": [
+        {"id": "major", "keys": ["G", "F", "B♭"], "forms": ["major"], "hands": "separate", "span": 2, "pattern": "similar", "articulation": "legato"},
+        {"id": "melodic", "keys": ["E", "D", "G"], "forms": ["melodic-minor"], "hands": "separate", "span": 2, "pattern": "similar", "articulation": "legato"},
+        {"id": "harmonic", "keys": ["E", "D", "G"], "forms": ["harmonic-minor"], "hands": "separate", "span": 2, "pattern": "similar", "articulation": "legato"},
+        {"id": "formula-major", "keys": ["C", "G"], "forms": ["major"], "hands": "both", "span": 2, "pattern": "formula", "articulation": "legato"},
+        {"id": "chromatic", "keys": ["G"], "forms": ["chromatic"], "hands": "separate", "span": 1, "pattern": "similar", "articulation": "legato"}
+      ]},
+      {"id": "3", "label": "Level 3", "page": 31, "bpm": 80, "notes_per_beat": 2, "beat": "quarter", "groups": [
+        {"id": "major", "keys": ["D", "F", "B♭"], "forms": ["major"], "hands": "both", "span": 2, "pattern": "similar", "articulation": "legato"},
+        {"id": "melodic", "keys": ["B", "D", "G"], "forms": ["melodic-minor"], "hands": "both", "span": 2, "pattern": "similar", "articulation": "legato"},
+        {"id": "harmonic", "keys": ["B", "D", "G"], "forms": ["harmonic-minor"], "hands": "both", "span": 2, "pattern": "similar", "articulation": "legato"},
+        {"id": "formula-major", "keys": ["D"], "forms": ["major"], "hands": "both", "span": 2, "pattern": "formula", "articulation": "legato"},
+        {"id": "chromatic", "keys": ["D"], "forms": ["chromatic"], "hands": "separate", "span": 1, "pattern": "similar", "articulation": "legato"}
+      ]},
+      {"id": "4", "label": "Level 4", "page": 38, "bpm": 92, "notes_per_beat": 2, "beat": "quarter", "groups": [
+        {"id": "major", "keys": ["D", "A", "B♭", "E♭"], "forms": ["major"], "hands": "both", "span": 2, "pattern": "similar", "articulation": "legato"},
+        {"id": "melodic", "keys": ["B", "G", "C"], "forms": ["melodic-minor"], "hands": "both", "span": 2, "pattern": "similar", "articulation": "legato"},
+        {"id": "harmonic", "keys": ["B", "G", "C"], "forms": ["harmonic-minor"], "hands": "both", "span": 2, "pattern": "similar", "articulation": "legato"},
+        {"id": "formula-minor", "keys": ["C"], "forms": ["harmonic-minor"], "hands": "both", "span": 2, "pattern": "formula", "articulation": "legato"},
+        {"id": "chromatic", "keys": ["C"], "forms": ["chromatic"], "hands": "separate", "span": 1, "pattern": "similar", "articulation": "legato", "bpm": 104}
+      ]},
+      {"id": "5", "label": "Level 5", "page": 45, "bpm": 104, "notes_per_beat": 2, "beat": "quarter", "groups": [
+        {"id": "major", "keys": ["A", "E", "F", "A♭"], "forms": ["major"], "hands": "both", "span": 2, "pattern": "similar", "articulation": "legato"},
+        {"id": "melodic", "keys": ["A", "E", "F"], "forms": ["melodic-minor"], "hands": "both", "span": 2, "pattern": "similar", "articulation": "legato"},
+        {"id": "harmonic", "keys": ["A", "E", "F"], "forms": ["harmonic-minor"], "hands": "both", "span": 2, "pattern": "similar", "articulation": "legato"},
+        {"id": "formula-major", "keys": ["A"], "forms": ["major"], "hands": "both", "span": 2, "pattern": "formula", "articulation": "legato"},
+        {"id": "formula-minor", "keys": ["A"], "forms": ["harmonic-minor"], "hands": "both", "span": 2, "pattern": "formula", "articulation": "legato"},
+        {"id": "chromatic", "keys": ["A", "F"], "forms": ["chromatic"], "hands": "both", "span": 1, "pattern": "similar", "articulation": "legato"}
+      ]},
+      {"id": "6", "label": "Level 6", "page": 53, "bpm": 60, "notes_per_beat": 4, "beat": "quarter", "groups": [
+        {"id": "major", "keys": ["G", "E", "B", "D♭"], "forms": ["major"], "hands": "both", "span": 2, "pattern": "similar", "articulation": "legato"},
+        {"id": "melodic", "keys": ["G", "E", "B", "C♯"], "forms": ["melodic-minor"], "hands": "both", "span": 2, "pattern": "similar", "articulation": "legato"},
+        {"id": "harmonic", "keys": ["G", "E", "B", "C♯"], "forms": ["harmonic-minor"], "hands": "both", "span": 2, "pattern": "similar", "articulation": "legato"},
+        {"id": "formula-major", "keys": ["E"], "forms": ["major"], "hands": "both", "span": 2, "pattern": "formula", "articulation": "legato"},
+        {"id": "formula-minor", "keys": ["E"], "forms": ["harmonic-minor"], "hands": "both", "span": 2, "pattern": "formula", "articulation": "legato"},
+        {"id": "chromatic", "keys": ["E", "D♭"], "forms": ["chromatic"], "hands": "both", "span": 2, "pattern": "similar", "articulation": "legato"}
+      ]},
+      {"id": "7", "label": "Level 7", "page": 61, "bpm": 76, "notes_per_beat": 4, "beat": "quarter", "groups": [
+        {"id": "major", "keys": ["C", "D", "F", "A♭", "G♭"], "forms": ["major"], "hands": "both", "span": 2, "pattern": "similar", "articulation": "legato"},
+        {"id": "melodic", "keys": ["C", "D", "F", "G♯", "F♯"], "forms": ["melodic-minor"], "hands": "both", "span": 2, "pattern": "similar", "articulation": "legato"},
+        {"id": "harmonic", "keys": ["C", "D", "F", "G♯", "F♯"], "forms": ["harmonic-minor"], "hands": "both", "span": 2, "pattern": "similar", "articulation": "legato"},
+        {"id": "formula-major", "keys": ["D"], "forms": ["major"], "hands": "both", "span": 2, "pattern": "formula", "articulation": "legato"},
+        {"id": "formula-minor", "keys": ["D"], "forms": ["harmonic-minor"], "hands": "both", "span": 2, "pattern": "formula", "articulation": "legato"},
+        {"id": "chromatic", "keys": ["D", "G♭"], "forms": ["chromatic"], "hands": "both", "span": 2, "pattern": "similar", "articulation": "legato"}
+      ]},
+      {"id": "8", "label": "Level 8", "page": 70, "bpm": 88, "notes_per_beat": 4, "beat": "quarter", "groups": [
+        {"id": "major", "keys": ["C", "D", "E", "B♭", "E♭", "G♭"], "forms": ["major"], "hands": "both", "span": 4, "pattern": "similar", "articulation": "legato"},
+        {"id": "melodic", "keys": ["C", "D", "E", "B♭", "E♭", "F♯"], "forms": ["melodic-minor"], "hands": "both", "span": 4, "pattern": "similar", "articulation": "legato"},
+        {"id": "harmonic", "keys": ["C", "D", "E", "B♭", "E♭", "F♯"], "forms": ["harmonic-minor"], "hands": "both", "span": 4, "pattern": "similar", "articulation": "legato"},
+        {"id": "formula-major", "keys": ["E♭"], "forms": ["major"], "hands": "both", "span": 4, "pattern": "formula", "articulation": "legato"},
+        {"id": "formula-minor", "keys": ["E♭"], "forms": ["harmonic-minor"], "hands": "both", "span": 4, "pattern": "formula", "articulation": "legato"},
+        {"id": "chromatic", "keys": ["E♭", "E"], "forms": ["chromatic"], "hands": "both", "span": 2, "pattern": "similar", "articulation": "legato"}
+      ]},
+      {"id": "9", "label": "Level 9", "page": 80, "bpm": 104, "notes_per_beat": 4, "beat": "quarter", "groups": [
+        {"id": "major", "keys": ["C", "D♭", "D", "E♭", "E", "F"], "forms": ["major"], "hands": "both", "span": 4, "pattern": "similar", "articulation": "legato"},
+        {"id": "melodic", "keys": ["C", "C♯", "D", "E♭", "E", "F"], "forms": ["melodic-minor"], "hands": "both", "span": 4, "pattern": "similar", "articulation": "legato"},
+        {"id": "harmonic", "keys": ["C", "C♯", "D", "E♭", "E", "F"], "forms": ["harmonic-minor"], "hands": "both", "span": 4, "pattern": "similar", "articulation": "legato"},
+        {"id": "formula-major", "keys": ["F", "D♭"], "forms": ["major"], "hands": "both", "span": 4, "pattern": "formula", "articulation": "legato"},
+        {"id": "formula-minor", "keys": ["F", "C♯"], "forms": ["harmonic-minor"], "hands": "both", "span": 4, "pattern": "formula", "articulation": "legato"},
+        {"id": "chromatic", "keys": ["C", "C♯", "D", "E♭", "E", "F"], "forms": ["chromatic"], "hands": "both", "span": 4, "pattern": "similar", "articulation": "legato"},
+        {"id": "octaves-major", "keys": ["F", "D♭"], "forms": ["major"], "hands": "both", "span": 2, "pattern": "octaves", "articulation": "octave_choice", "bpm": 60, "alternative_bpm": 72},
+        {"id": "octaves-harmonic-minor", "keys": ["F", "C♯"], "forms": ["harmonic-minor"], "hands": "both", "span": 2, "pattern": "octaves", "articulation": "octave_choice", "bpm": 60, "alternative_bpm": 72},
+        {"id": "octaves-melodic-minor", "keys": ["F", "C♯"], "forms": ["melodic-minor"], "hands": "both", "span": 2, "pattern": "octaves", "articulation": "octave_choice", "bpm": 60, "alternative_bpm": 72}
+      ]},
+      {"id": "10", "label": "Level 10", "page": 91, "bpm": 120, "notes_per_beat": 4, "beat": "quarter", "groups": [
+        {"id": "major", "keys": ["G♭", "G", "A♭", "A", "B♭", "B"], "forms": ["major"], "hands": "both", "span": 4, "pattern": "similar", "articulation": "legato"},
+        {"id": "melodic", "keys": ["F♯", "G", "G♯", "A", "B♭", "B"], "forms": ["melodic-minor"], "hands": "both", "span": 4, "pattern": "similar", "articulation": "legato"},
+        {"id": "harmonic", "keys": ["F♯", "G", "G♯", "A", "B♭", "B"], "forms": ["harmonic-minor"], "hands": "both", "span": 4, "pattern": "similar", "articulation": "legato"},
+        {"id": "thirds", "keys": ["G♭", "G", "A♭"], "forms": ["major"], "hands": "both", "span": 4, "pattern": "thirds_apart", "articulation": "legato", "bpm": 104},
+        {"id": "sixths", "keys": ["A", "B♭", "B"], "forms": ["major"], "hands": "both", "span": 4, "pattern": "sixths_apart", "articulation": "legato", "bpm": 104},
+        {"id": "octaves-major", "keys": ["B♭", "B"], "forms": ["major"], "hands": "both", "span": 2, "pattern": "octaves", "articulation": "octave_choice", "bpm": 80, "alternative_bpm": 92},
+        {"id": "octaves-harmonic-minor", "keys": ["B♭", "B"], "forms": ["harmonic-minor"], "hands": "both", "span": 2, "pattern": "octaves", "articulation": "octave_choice", "bpm": 80, "alternative_bpm": 92},
+        {"id": "octaves-melodic-minor", "keys": ["B♭", "B"], "forms": ["melodic-minor"], "hands": "both", "span": 2, "pattern": "octaves", "articulation": "octave_choice", "bpm": 80, "alternative_bpm": 92},
+        {"id": "chromatic-octaves", "keys": ["F♯", "G", "A♭", "A", "B♭", "B"], "forms": ["chromatic"], "hands": "both", "span": 2, "pattern": "octaves", "articulation": "staccato", "bpm": 80}
+      ]}
+    ]
+  }
+]

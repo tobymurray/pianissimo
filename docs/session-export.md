@@ -10,6 +10,8 @@ FP-10 digital piano over USB MIDI. It makes no judgement about the playing.
 | `lesson.json` | The complete lesson as prescribed for this session, including exercises without a take |
 | `takes/<exercise_id>/<take_id>.mid` | One recorded take as a Standard MIDI File |
 | `takes/<exercise_id>/<take_id>.json` | Metadata for that take, with the exercise it answers |
+| `competency.json` | Versioned check-in assessments and associated learner reports |
+| `COMPETENCY.md` | Competency curriculum and assessment guide |
 | `README.md` | This guide |
 
 The archive is named `pianissimo-session-<start>-<session_id>.zip`, where

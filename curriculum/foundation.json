@@ -1,0 +1,1119 @@
+{
+  "schema_version": 1,
+  "revision": 1,
+  "repeat_sessions": 2,
+  "initial_retention_days": 7,
+  "reassessment_days": 30,
+  "midi": {
+    "tempo_tolerance_percent": 10,
+    "interval_tolerance_percent": 20,
+    "chord_spread_ms": 75,
+    "guided_bpm": 54,
+    "practical_bpm": 72
+  },
+  "families": [
+    {
+      "id": "scale-major",
+      "title": "Major",
+      "category": "scales",
+      "revision": 1,
+      "instruction": "Play up and down once in even eighth notes. Start recording before the first note.",
+      "practice_ceiling_seconds": 90,
+      "prerequisite_families": [],
+      "rubric": [
+        "Use the scale in a new phrase with a clear musical direction.",
+        "Keep the underlying pulse in the new context."
+      ],
+      "template": {
+        "kind": "scale",
+        "ascending": [
+          0,
+          2,
+          4,
+          5,
+          7,
+          9,
+          11
+        ],
+        "octaves": [
+          1,
+          2,
+          4
+        ]
+      }
+    },
+    {
+      "id": "scale-natural-minor",
+      "title": "Natural minor",
+      "category": "scales",
+      "revision": 1,
+      "instruction": "Play up and down once in even eighth notes. Start recording before the first note.",
+      "practice_ceiling_seconds": 90,
+      "prerequisite_families": [],
+      "rubric": [
+        "Use the scale in a new phrase with a clear musical direction.",
+        "Keep the underlying pulse in the new context."
+      ],
+      "template": {
+        "kind": "scale",
+        "ascending": [
+          0,
+          2,
+          3,
+          5,
+          7,
+          8,
+          10
+        ],
+        "octaves": [
+          1,
+          2,
+          4
+        ]
+      }
+    },
+    {
+      "id": "scale-harmonic-minor",
+      "title": "Harmonic minor",
+      "category": "scales",
+      "revision": 1,
+      "instruction": "Play up and down once in even eighth notes. Start recording before the first note.",
+      "practice_ceiling_seconds": 90,
+      "prerequisite_families": [
+        "scale-natural-minor"
+      ],
+      "rubric": [
+        "Use the scale in a new phrase with a clear musical direction.",
+        "Keep the underlying pulse in the new context."
+      ],
+      "template": {
+        "kind": "scale",
+        "ascending": [
+          0,
+          2,
+          3,
+          5,
+          7,
+          8,
+          11
+        ],
+        "octaves": [
+          1,
+          2,
+          4
+        ]
+      }
+    },
+    {
+      "id": "scale-melodic-minor",
+      "title": "Melodic minor",
+      "category": "scales",
+      "revision": 1,
+      "instruction": "Play up and down once in even eighth notes. Start recording before the first note.",
+      "practice_ceiling_seconds": 90,
+      "prerequisite_families": [
+        "scale-natural-minor"
+      ],
+      "rubric": [
+        "Use the scale in a new phrase with a clear musical direction.",
+        "Keep the underlying pulse in the new context."
+      ],
+      "template": {
+        "kind": "scale",
+        "ascending": [
+          0,
+          2,
+          3,
+          5,
+          7,
+          9,
+          11
+        ],
+        "octaves": [
+          1,
+          2,
+          4
+        ],
+        "descending": [
+          0,
+          2,
+          3,
+          5,
+          7,
+          8,
+          10
+        ]
+      }
+    },
+    {
+      "id": "scale-major-pentatonic",
+      "title": "Major pentatonic",
+      "category": "scales",
+      "revision": 1,
+      "instruction": "Play up and down once in even eighth notes. Start recording before the first note.",
+      "practice_ceiling_seconds": 90,
+      "prerequisite_families": [],
+      "rubric": [
+        "Use the scale in a new phrase with a clear musical direction.",
+        "Keep the underlying pulse in the new context."
+      ],
+      "template": {
+        "kind": "scale",
+        "ascending": [
+          0,
+          2,
+          4,
+          7,
+          9
+        ],
+        "octaves": [
+          1,
+          2
+        ]
+      }
+    },
+    {
+      "id": "scale-minor-pentatonic",
+      "title": "Minor pentatonic",
+      "category": "scales",
+      "revision": 1,
+      "instruction": "Play up and down once in even eighth notes. Start recording before the first note.",
+      "practice_ceiling_seconds": 90,
+      "prerequisite_families": [],
+      "rubric": [
+        "Use the scale in a new phrase with a clear musical direction.",
+        "Keep the underlying pulse in the new context."
+      ],
+      "template": {
+        "kind": "scale",
+        "ascending": [
+          0,
+          3,
+          5,
+          7,
+          10
+        ],
+        "octaves": [
+          1,
+          2
+        ]
+      }
+    },
+    {
+      "id": "scale-blues",
+      "title": "Blues",
+      "category": "scales",
+      "revision": 1,
+      "instruction": "Play up and down once in even eighth notes. Start recording before the first note.",
+      "practice_ceiling_seconds": 90,
+      "prerequisite_families": [],
+      "rubric": [
+        "Use the scale in a new phrase with a clear musical direction.",
+        "Keep the underlying pulse in the new context."
+      ],
+      "template": {
+        "kind": "scale",
+        "ascending": [
+          0,
+          3,
+          5,
+          6,
+          7,
+          10
+        ],
+        "octaves": [
+          1,
+          2
+        ]
+      }
+    },
+    {
+      "id": "scale-chromatic",
+      "title": "Chromatic",
+      "category": "scales",
+      "revision": 1,
+      "instruction": "Play up and down once in even eighth notes. Start recording before the first note.",
+      "practice_ceiling_seconds": 90,
+      "prerequisite_families": [],
+      "rubric": [
+        "Use the scale in a new phrase with a clear musical direction.",
+        "Keep the underlying pulse in the new context."
+      ],
+      "template": {
+        "kind": "scale",
+        "ascending": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11
+        ],
+        "octaves": [
+          1,
+          2,
+          4
+        ]
+      }
+    },
+    {
+      "id": "scale-whole-tone",
+      "title": "Whole-tone",
+      "category": "scales",
+      "revision": 1,
+      "instruction": "Play up and down once in even eighth notes. Start recording before the first note.",
+      "practice_ceiling_seconds": 90,
+      "prerequisite_families": [],
+      "rubric": [
+        "Use the scale in a new phrase with a clear musical direction.",
+        "Keep the underlying pulse in the new context."
+      ],
+      "template": {
+        "kind": "scale",
+        "ascending": [
+          0,
+          2,
+          4,
+          6,
+          8,
+          10
+        ],
+        "octaves": [
+          1,
+          2,
+          4
+        ]
+      }
+    },
+    {
+      "id": "scale-dorian",
+      "title": "Dorian",
+      "category": "scales",
+      "revision": 1,
+      "instruction": "Play up and down once in even eighth notes. Start recording before the first note.",
+      "practice_ceiling_seconds": 90,
+      "prerequisite_families": [],
+      "rubric": [
+        "Use the scale in a new phrase with a clear musical direction.",
+        "Keep the underlying pulse in the new context."
+      ],
+      "template": {
+        "kind": "scale",
+        "ascending": [
+          0,
+          2,
+          3,
+          5,
+          7,
+          9,
+          10
+        ],
+        "octaves": [
+          1,
+          2
+        ]
+      }
+    },
+    {
+      "id": "scale-phrygian",
+      "title": "Phrygian",
+      "category": "scales",
+      "revision": 1,
+      "instruction": "Play up and down once in even eighth notes. Start recording before the first note.",
+      "practice_ceiling_seconds": 90,
+      "prerequisite_families": [],
+      "rubric": [
+        "Use the scale in a new phrase with a clear musical direction.",
+        "Keep the underlying pulse in the new context."
+      ],
+      "template": {
+        "kind": "scale",
+        "ascending": [
+          0,
+          1,
+          3,
+          5,
+          7,
+          8,
+          10
+        ],
+        "octaves": [
+          1,
+          2
+        ]
+      }
+    },
+    {
+      "id": "scale-lydian",
+      "title": "Lydian",
+      "category": "scales",
+      "revision": 1,
+      "instruction": "Play up and down once in even eighth notes. Start recording before the first note.",
+      "practice_ceiling_seconds": 90,
+      "prerequisite_families": [],
+      "rubric": [
+        "Use the scale in a new phrase with a clear musical direction.",
+        "Keep the underlying pulse in the new context."
+      ],
+      "template": {
+        "kind": "scale",
+        "ascending": [
+          0,
+          2,
+          4,
+          6,
+          7,
+          9,
+          11
+        ],
+        "octaves": [
+          1,
+          2
+        ]
+      }
+    },
+    {
+      "id": "scale-mixolydian",
+      "title": "Mixolydian",
+      "category": "scales",
+      "revision": 1,
+      "instruction": "Play up and down once in even eighth notes. Start recording before the first note.",
+      "practice_ceiling_seconds": 90,
+      "prerequisite_families": [],
+      "rubric": [
+        "Use the scale in a new phrase with a clear musical direction.",
+        "Keep the underlying pulse in the new context."
+      ],
+      "template": {
+        "kind": "scale",
+        "ascending": [
+          0,
+          2,
+          4,
+          5,
+          7,
+          9,
+          10
+        ],
+        "octaves": [
+          1,
+          2
+        ]
+      }
+    },
+    {
+      "id": "scale-locrian",
+      "title": "Locrian",
+      "category": "scales",
+      "revision": 1,
+      "instruction": "Play up and down once in even eighth notes. Start recording before the first note.",
+      "practice_ceiling_seconds": 90,
+      "prerequisite_families": [],
+      "rubric": [
+        "Use the scale in a new phrase with a clear musical direction.",
+        "Keep the underlying pulse in the new context."
+      ],
+      "template": {
+        "kind": "scale",
+        "ascending": [
+          0,
+          1,
+          3,
+          5,
+          6,
+          8,
+          10
+        ],
+        "octaves": [
+          1,
+          2
+        ]
+      }
+    },
+    {
+      "id": "chord-major",
+      "title": "Major triad",
+      "category": "chords",
+      "revision": 1,
+      "instruction": "Strike the specified voicing four times, once per beat.",
+      "practice_ceiling_seconds": 90,
+      "prerequisite_families": [],
+      "rubric": [
+        "Choose an appropriate inversion in a new progression.",
+        "Connect it smoothly to the surrounding harmony."
+      ],
+      "template": {
+        "kind": "chord",
+        "intervals": [
+          0,
+          4,
+          7
+        ]
+      }
+    },
+    {
+      "id": "arp-major",
+      "title": "Major triad",
+      "category": "arpeggios",
+      "revision": 1,
+      "instruction": "Play the arpeggio up and down once in even eighth notes.",
+      "practice_ceiling_seconds": 90,
+      "prerequisite_families": [
+        "chord-major"
+      ],
+      "rubric": [
+        "Use the arpeggio to support a new musical phrase.",
+        "Keep it in time with the surrounding music."
+      ],
+      "template": {
+        "kind": "arpeggio",
+        "intervals": [
+          0,
+          4,
+          7
+        ],
+        "octaves": [
+          1,
+          2
+        ]
+      }
+    },
+    {
+      "id": "chord-minor",
+      "title": "Minor triad",
+      "category": "chords",
+      "revision": 1,
+      "instruction": "Strike the specified voicing four times, once per beat.",
+      "practice_ceiling_seconds": 90,
+      "prerequisite_families": [],
+      "rubric": [
+        "Choose an appropriate inversion in a new progression.",
+        "Connect it smoothly to the surrounding harmony."
+      ],
+      "template": {
+        "kind": "chord",
+        "intervals": [
+          0,
+          3,
+          7
+        ]
+      }
+    },
+    {
+      "id": "arp-minor",
+      "title": "Minor triad",
+      "category": "arpeggios",
+      "revision": 1,
+      "instruction": "Play the arpeggio up and down once in even eighth notes.",
+      "practice_ceiling_seconds": 90,
+      "prerequisite_families": [
+        "chord-minor"
+      ],
+      "rubric": [
+        "Use the arpeggio to support a new musical phrase.",
+        "Keep it in time with the surrounding music."
+      ],
+      "template": {
+        "kind": "arpeggio",
+        "intervals": [
+          0,
+          3,
+          7
+        ],
+        "octaves": [
+          1,
+          2
+        ]
+      }
+    },
+    {
+      "id": "chord-diminished",
+      "title": "Diminished triad",
+      "category": "chords",
+      "revision": 1,
+      "instruction": "Strike the specified voicing four times, once per beat.",
+      "practice_ceiling_seconds": 90,
+      "prerequisite_families": [],
+      "rubric": [
+        "Choose an appropriate inversion in a new progression.",
+        "Connect it smoothly to the surrounding harmony."
+      ],
+      "template": {
+        "kind": "chord",
+        "intervals": [
+          0,
+          3,
+          6
+        ]
+      }
+    },
+    {
+      "id": "arp-diminished",
+      "title": "Diminished triad",
+      "category": "arpeggios",
+      "revision": 1,
+      "instruction": "Play the arpeggio up and down once in even eighth notes.",
+      "practice_ceiling_seconds": 90,
+      "prerequisite_families": [
+        "chord-diminished"
+      ],
+      "rubric": [
+        "Use the arpeggio to support a new musical phrase.",
+        "Keep it in time with the surrounding music."
+      ],
+      "template": {
+        "kind": "arpeggio",
+        "intervals": [
+          0,
+          3,
+          6
+        ],
+        "octaves": [
+          1,
+          2
+        ]
+      }
+    },
+    {
+      "id": "chord-augmented",
+      "title": "Augmented triad",
+      "category": "chords",
+      "revision": 1,
+      "instruction": "Strike the specified voicing four times, once per beat.",
+      "practice_ceiling_seconds": 90,
+      "prerequisite_families": [],
+      "rubric": [
+        "Choose an appropriate inversion in a new progression.",
+        "Connect it smoothly to the surrounding harmony."
+      ],
+      "template": {
+        "kind": "chord",
+        "intervals": [
+          0,
+          4,
+          8
+        ]
+      }
+    },
+    {
+      "id": "arp-augmented",
+      "title": "Augmented triad",
+      "category": "arpeggios",
+      "revision": 1,
+      "instruction": "Play the arpeggio up and down once in even eighth notes.",
+      "practice_ceiling_seconds": 90,
+      "prerequisite_families": [
+        "chord-augmented"
+      ],
+      "rubric": [
+        "Use the arpeggio to support a new musical phrase.",
+        "Keep it in time with the surrounding music."
+      ],
+      "template": {
+        "kind": "arpeggio",
+        "intervals": [
+          0,
+          4,
+          8
+        ],
+        "octaves": [
+          1,
+          2
+        ]
+      }
+    },
+    {
+      "id": "chord-dominant-7",
+      "title": "Dominant seventh",
+      "category": "chords",
+      "revision": 1,
+      "instruction": "Strike the specified voicing four times, once per beat.",
+      "practice_ceiling_seconds": 90,
+      "prerequisite_families": [],
+      "rubric": [
+        "Choose an appropriate inversion in a new progression.",
+        "Connect it smoothly to the surrounding harmony."
+      ],
+      "template": {
+        "kind": "chord",
+        "intervals": [
+          0,
+          4,
+          7,
+          10
+        ]
+      }
+    },
+    {
+      "id": "arp-dominant-7",
+      "title": "Dominant seventh",
+      "category": "arpeggios",
+      "revision": 1,
+      "instruction": "Play the arpeggio up and down once in even eighth notes.",
+      "practice_ceiling_seconds": 90,
+      "prerequisite_families": [
+        "chord-dominant-7"
+      ],
+      "rubric": [
+        "Use the arpeggio to support a new musical phrase.",
+        "Keep it in time with the surrounding music."
+      ],
+      "template": {
+        "kind": "arpeggio",
+        "intervals": [
+          0,
+          4,
+          7,
+          10
+        ],
+        "octaves": [
+          1,
+          2
+        ]
+      }
+    },
+    {
+      "id": "chord-major-7",
+      "title": "Major seventh",
+      "category": "chords",
+      "revision": 1,
+      "instruction": "Strike the specified voicing four times, once per beat.",
+      "practice_ceiling_seconds": 90,
+      "prerequisite_families": [],
+      "rubric": [
+        "Choose an appropriate inversion in a new progression.",
+        "Connect it smoothly to the surrounding harmony."
+      ],
+      "template": {
+        "kind": "chord",
+        "intervals": [
+          0,
+          4,
+          7,
+          11
+        ]
+      }
+    },
+    {
+      "id": "arp-major-7",
+      "title": "Major seventh",
+      "category": "arpeggios",
+      "revision": 1,
+      "instruction": "Play the arpeggio up and down once in even eighth notes.",
+      "practice_ceiling_seconds": 90,
+      "prerequisite_families": [
+        "chord-major-7"
+      ],
+      "rubric": [
+        "Use the arpeggio to support a new musical phrase.",
+        "Keep it in time with the surrounding music."
+      ],
+      "template": {
+        "kind": "arpeggio",
+        "intervals": [
+          0,
+          4,
+          7,
+          11
+        ],
+        "octaves": [
+          1,
+          2
+        ]
+      }
+    },
+    {
+      "id": "chord-minor-7",
+      "title": "Minor seventh",
+      "category": "chords",
+      "revision": 1,
+      "instruction": "Strike the specified voicing four times, once per beat.",
+      "practice_ceiling_seconds": 90,
+      "prerequisite_families": [],
+      "rubric": [
+        "Choose an appropriate inversion in a new progression.",
+        "Connect it smoothly to the surrounding harmony."
+      ],
+      "template": {
+        "kind": "chord",
+        "intervals": [
+          0,
+          3,
+          7,
+          10
+        ]
+      }
+    },
+    {
+      "id": "arp-minor-7",
+      "title": "Minor seventh",
+      "category": "arpeggios",
+      "revision": 1,
+      "instruction": "Play the arpeggio up and down once in even eighth notes.",
+      "practice_ceiling_seconds": 90,
+      "prerequisite_families": [
+        "chord-minor-7"
+      ],
+      "rubric": [
+        "Use the arpeggio to support a new musical phrase.",
+        "Keep it in time with the surrounding music."
+      ],
+      "template": {
+        "kind": "arpeggio",
+        "intervals": [
+          0,
+          3,
+          7,
+          10
+        ],
+        "octaves": [
+          1,
+          2
+        ]
+      }
+    },
+    {
+      "id": "chord-half-diminished-7",
+      "title": "Half-diminished seventh",
+      "category": "chords",
+      "revision": 1,
+      "instruction": "Strike the specified voicing four times, once per beat.",
+      "practice_ceiling_seconds": 90,
+      "prerequisite_families": [],
+      "rubric": [
+        "Choose an appropriate inversion in a new progression.",
+        "Connect it smoothly to the surrounding harmony."
+      ],
+      "template": {
+        "kind": "chord",
+        "intervals": [
+          0,
+          3,
+          6,
+          10
+        ]
+      }
+    },
+    {
+      "id": "arp-half-diminished-7",
+      "title": "Half-diminished seventh",
+      "category": "arpeggios",
+      "revision": 1,
+      "instruction": "Play the arpeggio up and down once in even eighth notes.",
+      "practice_ceiling_seconds": 90,
+      "prerequisite_families": [
+        "chord-half-diminished-7"
+      ],
+      "rubric": [
+        "Use the arpeggio to support a new musical phrase.",
+        "Keep it in time with the surrounding music."
+      ],
+      "template": {
+        "kind": "arpeggio",
+        "intervals": [
+          0,
+          3,
+          6,
+          10
+        ],
+        "octaves": [
+          1,
+          2
+        ]
+      }
+    },
+    {
+      "id": "chord-diminished-7",
+      "title": "Diminished seventh",
+      "category": "chords",
+      "revision": 1,
+      "instruction": "Strike the specified voicing four times, once per beat.",
+      "practice_ceiling_seconds": 90,
+      "prerequisite_families": [],
+      "rubric": [
+        "Choose an appropriate inversion in a new progression.",
+        "Connect it smoothly to the surrounding harmony."
+      ],
+      "template": {
+        "kind": "chord",
+        "intervals": [
+          0,
+          3,
+          6,
+          9
+        ]
+      }
+    },
+    {
+      "id": "arp-diminished-7",
+      "title": "Diminished seventh",
+      "category": "arpeggios",
+      "revision": 1,
+      "instruction": "Play the arpeggio up and down once in even eighth notes.",
+      "practice_ceiling_seconds": 90,
+      "prerequisite_families": [
+        "chord-diminished-7"
+      ],
+      "rubric": [
+        "Use the arpeggio to support a new musical phrase.",
+        "Keep it in time with the surrounding music."
+      ],
+      "template": {
+        "kind": "arpeggio",
+        "intervals": [
+          0,
+          3,
+          6,
+          9
+        ],
+        "octaves": [
+          1,
+          2
+        ]
+      }
+    },
+    {
+      "id": "chord-extensions",
+      "title": "Extensions",
+      "category": "chords",
+      "revision": 1,
+      "instruction": "Choose and play an extended voicing for a short progression.",
+      "practice_ceiling_seconds": 90,
+      "prerequisite_families": [],
+      "rubric": [
+        "The chosen extension fits the harmony.",
+        "The voicing preserves the important chord tones."
+      ],
+      "template": {
+        "kind": "instructor"
+      }
+    },
+    {
+      "id": "chord-voice-leading",
+      "title": "Voice leading and functional progressions",
+      "category": "chords",
+      "revision": 1,
+      "instruction": "Play a short functional progression using connected voicings.",
+      "practice_ceiling_seconds": 90,
+      "prerequisite_families": [],
+      "rubric": [
+        "The progression establishes the requested functions.",
+        "Upper voices move deliberately between chords."
+      ],
+      "template": {
+        "kind": "instructor"
+      }
+    },
+    {
+      "id": "rhythm-eighths",
+      "title": "Eighth-note subdivisions",
+      "category": "rhythm",
+      "revision": 1,
+      "instruction": "Tap middle C at the written positions.",
+      "practice_ceiling_seconds": 90,
+      "prerequisite_families": [],
+      "rubric": [
+        "Keep an even subdivision in a new pattern."
+      ],
+      "template": {
+        "kind": "rhythm",
+        "steps": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "subdivision": 2
+      }
+    },
+    {
+      "id": "rhythm-syncopation",
+      "title": "Syncopation",
+      "category": "rhythm",
+      "revision": 1,
+      "instruction": "Tap middle C in the numbered eighth-note slots.",
+      "practice_ceiling_seconds": 90,
+      "prerequisite_families": [
+        "rhythm-eighths"
+      ],
+      "rubric": [
+        "Place offbeat attacks clearly over a stable pulse in a new phrase."
+      ],
+      "template": {
+        "kind": "rhythm",
+        "steps": [
+          0,
+          3,
+          4,
+          7,
+          8,
+          11,
+          12,
+          15
+        ],
+        "subdivision": 2
+      }
+    },
+    {
+      "id": "rhythm-ties",
+      "title": "Ties across beats",
+      "category": "rhythm",
+      "revision": 1,
+      "instruction": "Play a short pattern with a tie across the beat.",
+      "practice_ceiling_seconds": 90,
+      "prerequisite_families": [
+        "rhythm-eighths"
+      ],
+      "rubric": [
+        "Sustain the tie without a new attack.",
+        "Keep the pulse clear."
+      ],
+      "template": {
+        "kind": "instructor"
+      }
+    },
+    {
+      "id": "rhythm-independence",
+      "title": "Rhythmic independence",
+      "category": "rhythm",
+      "revision": 1,
+      "instruction": "Maintain a steady accompaniment under a contrasting rhythm.",
+      "practice_ceiling_seconds": 90,
+      "prerequisite_families": [
+        "rhythm-eighths"
+      ],
+      "rubric": [
+        "The accompaniment pulse stays steady.",
+        "The other pattern stays recognizable."
+      ],
+      "template": {
+        "kind": "instructor"
+      }
+    },
+    {
+      "id": "musicianship-ear",
+      "title": "Ear training",
+      "category": "musicianship",
+      "revision": 1,
+      "instruction": "Listen to a short phrase and play it back.",
+      "practice_ceiling_seconds": 90,
+      "prerequisite_families": [],
+      "rubric": [
+        "Reproduce the pitch contour.",
+        "Preserve the rhythmic shape."
+      ],
+      "template": {
+        "kind": "instructor"
+      }
+    },
+    {
+      "id": "musicianship-transposition",
+      "title": "Transposition",
+      "category": "musicianship",
+      "revision": 1,
+      "instruction": "Play a familiar short phrase in a different key.",
+      "practice_ceiling_seconds": 90,
+      "prerequisite_families": [],
+      "rubric": [
+        "Preserve the interval pattern and rhythm."
+      ],
+      "template": {
+        "kind": "instructor"
+      }
+    },
+    {
+      "id": "musicianship-harmony",
+      "title": "Functional harmony",
+      "category": "musicianship",
+      "revision": 1,
+      "instruction": "Identify and play the functions in a short progression.",
+      "practice_ceiling_seconds": 90,
+      "prerequisite_families": [
+        "chord-voice-leading"
+      ],
+      "rubric": [
+        "Identify the harmonic functions.",
+        "Make the resolution audible."
+      ],
+      "template": {
+        "kind": "instructor"
+      }
+    },
+    {
+      "id": "musicianship-improvisation",
+      "title": "Improvisation",
+      "category": "musicianship",
+      "revision": 1,
+      "instruction": "Improvise a short response over a simple progression.",
+      "practice_ceiling_seconds": 90,
+      "prerequisite_families": [],
+      "rubric": [
+        "Shape a coherent response.",
+        "Stay oriented to the accompaniment."
+      ],
+      "template": {
+        "kind": "instructor"
+      }
+    },
+    {
+      "id": "performance-repertoire",
+      "title": "Repertoire and expression",
+      "category": "performance",
+      "revision": 1,
+      "instruction": "Play a short prepared passage with an intended phrase shape.",
+      "practice_ceiling_seconds": 90,
+      "prerequisite_families": [],
+      "rubric": [
+        "Communicate a clear phrase shape.",
+        "Maintain continuity through transitions."
+      ],
+      "template": {
+        "kind": "instructor"
+      }
+    },
+    {
+      "id": "performance-lead-sheet",
+      "title": "Lead-sheet interpretation",
+      "category": "performance",
+      "revision": 1,
+      "instruction": "Play a short lead-sheet passage with a suitable accompaniment.",
+      "practice_ceiling_seconds": 90,
+      "prerequisite_families": [],
+      "rubric": [
+        "Keep melody and harmony clear.",
+        "Choose an appropriate accompaniment pattern."
+      ],
+      "template": {
+        "kind": "instructor"
+      }
+    },
+    {
+      "id": "performance-arranging",
+      "title": "Arranging and accompaniment",
+      "category": "performance",
+      "revision": 1,
+      "instruction": "Accompany a short melody in a suitable register and texture.",
+      "practice_ceiling_seconds": 90,
+      "prerequisite_families": [
+        "performance-lead-sheet"
+      ],
+      "rubric": [
+        "Support the melody without obscuring it.",
+        "Sustain the chosen style."
+      ],
+      "template": {
+        "kind": "instructor"
+      }
+    }
+  ]
+}

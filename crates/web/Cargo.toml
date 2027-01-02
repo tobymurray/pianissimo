@@ -5,6 +5,7 @@ edition = "2021"
 
 [dependencies]
 axum = { version = "0.8", features = ["ws"] }
+pianissimo-analysis = { path = "../analysis" }
 pianissimo-domain = { path = "../domain" }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "sync", "time", "net", "io-util", "fs"] }
 tower-http = { version = "0.6", features = ["fs", "set-header"] }

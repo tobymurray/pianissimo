@@ -1,3 +1,4 @@
+mod competencies;
 mod http;
 mod instrument;
 mod practice;

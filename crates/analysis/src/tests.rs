@@ -79,6 +79,7 @@ impl Take {
             notes: self.notes,
             damper: self.damper,
             elapsed_us,
+            pedal_used: false,
         };
         measure::take(
             &metadata(assessment, tempo, meter, elapsed_us),

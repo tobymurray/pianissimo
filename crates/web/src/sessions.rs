@@ -12,7 +12,7 @@ use pianissimo_domain::{
 use serde::{Deserialize, Serialize};
 use zip::{write::SimpleFileOptions, ZipWriter};
 
-use crate::{practice::NewSession, recordings};
+use crate::{competencies, practice::NewSession, recordings};
 
 const RECENT: usize = 10;
 /// Explains the archive to a reader that has never seen Pianissimo.
@@ -78,7 +78,10 @@ impl Store {
     }
 
     /// Only the live session can still be in progress. Any other was cut short.
-    fn read(&self, id: &str, live: Option<&str>) -> io::Result<StoredSession> {
+    pub fn read(&self, id: &str, live: Option<&str>) -> io::Result<StoredSession> {
+        if !valid_id(id) {
+            return Err(io::Error::new(io::ErrorKind::NotFound, "Unknown session."));
+        }
         let mut stored: StoredSession = serde_json::from_slice(&fs::read(self.path(id))?)?;
         if stored.session.status == SessionStatus::InProgress && live != Some(id) {
             stored.session.status = SessionStatus::Interrupted;
@@ -112,6 +115,46 @@ impl Store {
             .collect())
     }
 
+    pub fn directory(&self) -> &Path {
+        &self.dir
+    }
+
+    pub fn takes(&self, session: &SessionRecord) -> io::Result<Vec<recordings::SessionTake>> {
+        let (first, last) = days(session)?;
+        recordings::session_takes(&self.recordings, &session.session_id, first, last)
+    }
+
+    pub fn competency_sessions(&self, skill_id: Option<&str>) -> io::Result<Vec<StoredSession>> {
+        let entries = match fs::read_dir(&self.dir) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(vec![]),
+            Err(error) => return Err(error),
+        };
+        let mut sessions = Vec::new();
+        for entry in entries {
+            let name = entry?.file_name();
+            let Some(id) = name
+                .to_str()
+                .and_then(|name| name.strip_suffix(".json"))
+                .filter(|id| valid_id(id))
+            else {
+                continue;
+            };
+            let stored: StoredSession = serde_json::from_slice(&fs::read(self.path(id))?)?;
+            if stored.session.status != SessionStatus::InProgress
+                && stored.lesson.exercises.iter().any(|exercise| {
+                    exercise
+                        .skill_ids
+                        .iter()
+                        .any(|id| skill_id.is_none_or(|skill| skill == id))
+                })
+            {
+                sessions.push(stored);
+            }
+        }
+        Ok(sessions)
+    }
+
     /// Builds the ZIP for a session, or `None` if there is no such session.
     pub fn export(&self, id: &str, live: Option<&str>) -> io::Result<Option<Archive>> {
         if !valid_id(id) {
@@ -121,8 +164,8 @@ impl Store {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
             stored => stored?,
         };
-        let (first, last) = days(&stored.session)?;
-        let takes = recordings::session_takes(&self.recordings, id, first, last)?;
+        let takes = self.takes(&stored.session)?;
+        let competency = competencies::session_evidence(self, id, &takes)?;
         let options = SimpleFileOptions::default();
         let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
         let mut add = |name: &str, bytes: &[u8]| -> io::Result<()> {
@@ -160,6 +203,11 @@ impl Store {
         );
         let manifest = SessionManifest::new(stored.session, entries);
         add("session.json", &serde_json::to_vec_pretty(&manifest)?)?;
+        add("competency.json", &serde_json::to_vec_pretty(&competency)?)?;
+        add(
+            "COMPETENCY.md",
+            include_bytes!("../../../docs/competency.md"),
+        )?;
         Ok(Some(Archive {
             filename,
             zip: zip.finish()?.into_inner(),

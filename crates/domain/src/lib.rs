@@ -4,6 +4,7 @@ use std::collections::HashSet;
 
 mod assessment;
 mod capture;
+pub mod competency;
 mod session;
 mod take;
 pub use assessment::{Assessment, ExpectedEvent, Improvisation, PitchMatch, Voicing};
@@ -194,6 +195,14 @@ pub struct Exercise {
     pub repetitions: u16,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub assessment: Option<Assessment>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skill_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub challenges: Vec<competency::ChallengeRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check_in: Option<competency::CheckIn>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub practice_ceiling_seconds: Option<u16>,
 }
 
 fn one() -> u16 {

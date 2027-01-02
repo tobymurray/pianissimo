@@ -1,10 +1,12 @@
 mod capture;
 mod comment;
+mod competencies;
 mod ending;
 mod loading;
 mod metronome;
 mod practice;
 mod recordings;
+mod syllabus;
 mod theme;
 
 use futures_util::{
@@ -26,6 +28,7 @@ enum Page {
     Practice,
     Metronome,
     Recordings,
+    Competencies,
 }
 
 #[derive(Clone, Copy)]
@@ -218,6 +221,7 @@ pub fn App() -> impl IntoView {
                     {nav("Practice", Page::Practice)}
                     {nav("Metronome", Page::Metronome)}
                     {nav("Recordings", Page::Recordings)}
+                    {nav("Competencies", Page::Competencies)}
                 </nav>
                 <div class="masthead-tools">
                     <div class="instrument-status" aria-live="polite">
@@ -252,6 +256,7 @@ pub fn App() -> impl IntoView {
                     <metronome::Metronome live pending=metronome_pending compact=false />
                 }.into_any(),
                 Page::Recordings => view! { <recordings::Recordings live /> }.into_any(),
+                Page::Competencies => view! { <competencies::Competencies live page /> }.into_any(),
             }}
         </main>
     }

@@ -469,7 +469,9 @@ async fn export_holds_the_lesson_the_session_and_only_its_own_takes() {
         .collect();
     names.sort_unstable();
     let mut expected = vec![
+        "COMPETENCY.md".into(),
         "README.md".into(),
+        "competency.json".into(),
         "lesson.json".into(),
         "session.json".into(),
     ];
@@ -1002,4 +1004,249 @@ async fn exercise_tempo_follows_selection_and_reconnect_without_overwriting_manu
     sync_tempo().await;
     assert_eq!(*commands.lock().unwrap(), [66, 92, 73, 92]);
     fake.abort();
+}
+
+#[tokio::test]
+async fn launched_check_in_scores_saved_midi_and_exports_the_same_evidence() {
+    use midly::{
+        Format, Header, MetaMessage, MidiMessage, Smf, Timing, TrackEvent, TrackEventKind,
+    };
+    use pianissimo_domain::competency::{CompetencyProfile, Criteria};
+    let setup = Fixture::start().await;
+    let result = setup
+        .client
+        .post(setup.http("/competencies/launch"))
+        .json(&json!({
+            "skill_id":"scale-major-c-right-1oct", "purpose":"independent"
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let selection: LessonSelection = result.json().await.unwrap();
+    let lesson = selection.lesson.unwrap();
+    let exercise = &lesson.exercises[0];
+    let snapshot = exercise
+        .check_in
+        .as_ref()
+        .unwrap()
+        .snapshot
+        .as_ref()
+        .unwrap();
+    assert_eq!(lesson.id.as_deref(), Some("competency-check-in"));
+    let Criteria::Midi {
+        tempo_bpm,
+        subdivision,
+        moments,
+        ..
+    } = &snapshot.criteria
+    else {
+        panic!()
+    };
+    let ticks = 1_200_000 / (u32::from(*tempo_bpm) * u32::from(*subdivision));
+    let mut track = Vec::new();
+    let mut previous = 0;
+    for moment in moments {
+        let on = u32::from(moment.step) * ticks;
+        for (at, message) in [
+            (
+                on,
+                MidiMessage::NoteOn {
+                    key: moment.pitches[0].into(),
+                    vel: 70.into(),
+                },
+            ),
+            (
+                on + ticks / 2,
+                MidiMessage::NoteOff {
+                    key: moment.pitches[0].into(),
+                    vel: 0.into(),
+                },
+            ),
+        ] {
+            track.push(TrackEvent {
+                delta: (at - previous).into(),
+                kind: TrackEventKind::Midi {
+                    channel: 0.into(),
+                    message,
+                },
+            });
+            previous = at;
+        }
+    }
+    track.push(TrackEvent {
+        delta: 0.into(),
+        kind: TrackEventKind::Meta(MetaMessage::EndOfTrack),
+    });
+    let mut midi = Smf::new(Header::new(
+        Format::SingleTrack,
+        Timing::Metrical(10_000.into()),
+    ));
+    midi.tracks.push(track);
+    let session = setup
+        .app
+        .model()
+        .practice(PracticeAction::Start)
+        .unwrap()
+        .session_id
+        .unwrap();
+    let day = setup
+        .app
+        .recordings
+        .join(&session[..4])
+        .join(&session[..10]);
+    std::fs::create_dir_all(&day).unwrap();
+    let id = format!("{session}__competency-check-in__check-in");
+    midi.save(day.join(format!("{id}.mid"))).unwrap();
+    let mut metadata = take_metadata(
+        &id,
+        json!({"session_id":session, "lesson_id":lesson.id,
+        "lesson_title":lesson.title,"exercise":exercise, "take_number":1}),
+    );
+    metadata["elapsed_us"] = json!(10_000_000);
+    metadata["recording_started_at"] = json!(jiff::Timestamp::now().to_string());
+    std::fs::write(day.join(format!("{id}.json")), metadata.to_string()).unwrap();
+    setup
+        .app
+        .model()
+        .practice(PracticeAction::FinishSession)
+        .unwrap();
+    setup.app.save_sessions().await.unwrap();
+
+    let read_profile = || async {
+        setup
+            .client
+            .get(setup.http("/competencies/profile"))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<CompetencyProfile>()
+            .await
+            .unwrap()
+    };
+    let profile = read_profile().await;
+    let entry = &profile.competencies["scale-major-c-right-1oct"];
+    assert_eq!(entry.level.number, 2);
+    assert!(entry.maximum_comfortable_bpm.is_none());
+    let evidence = &entry.evidence[0];
+    let reference = evidence.recording.as_ref().unwrap();
+    assert_eq!(reference.take_id, id);
+    assert_eq!(reference.session_id, session);
+    for (board_level, should_match) in [("abrsm/initial", true), ("rcm/1", false)] {
+        let checklist: Value = setup
+            .client
+            .get(setup.http(&format!("/competencies/syllabuses/{board_level}")))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let matching: Vec<_> = checklist["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|row| row["evidence"]["evidence_id"] == evidence.id)
+            .collect();
+        assert_eq!(matching.len(), usize::from(should_match));
+        if let Some(row) = matching.first() {
+            assert_eq!(row["evidence"]["pace_reached"], true);
+            assert_eq!(row["evidence"]["pedal_used"], false);
+        }
+    }
+    setup
+        .client
+        .post(setup.http("/competencies/comfort"))
+        .json(&json!({
+            "evidence_id":evidence.id,"comfortable":true,"comment":"Easy pulse."
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    assert_eq!(
+        read_profile().await.competencies["scale-major-c-right-1oct"].maximum_comfortable_bpm,
+        Some(*tempo_bpm)
+    );
+
+    let path = format!("/sessions/{session}/export");
+    let bytes = setup
+        .client
+        .get(setup.http(&path))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap();
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    let exported: Value = serde_json::from_reader(zip.by_name("competency.json").unwrap()).unwrap();
+    assert_eq!(exported["assessments"][0]["id"], evidence.id);
+    assert_eq!(exported["comfort_reports"][0]["comfortable"], true);
+    assert!(zip.by_name(&reference.midi_path).is_ok());
+    assert!(zip.by_name(&reference.metadata_path).is_ok());
+}
+
+#[tokio::test]
+async fn instructor_import_is_idempotent_and_keeps_provenance() {
+    let setup = Fixture::start().await;
+    let path = setup.http("/competencies/instructor");
+    let assessment = json!({
+        "schema_version":1, "id":"ear-check-in", "skill_id":"musicianship-ear",
+        "revision":1, "purpose":"guided", "assessor":"Studio instructor",
+        "rationale":"The learner reproduced the rhythm and contour.",
+        "context":"Echoing an unfamiliar phrase", "performed_at":jiff::Timestamp::now().as_second(),
+        "source":{"type":"observation","reference":"Studio lesson note 12"},
+        "rubric_met":[true,true]
+    });
+    for _ in 0..2 {
+        let result = setup
+            .client
+            .post(&path)
+            .json(&assessment)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(result.status(), 204);
+    }
+    let mut revised = assessment.clone();
+    revised["rationale"] = json!("A different assessment.");
+    assert_eq!(
+        setup
+            .client
+            .post(&path)
+            .json(&revised)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        422
+    );
+    let profile: Value = setup
+        .client
+        .get(setup.http("/competencies/profile"))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let ear = &profile["competencies"]["musicianship-ear"];
+    assert_eq!(ear["level"]["number"], 1);
+    assert_eq!(ear["evidence"].as_array().unwrap().len(), 1);
+    assert_eq!(ear["evidence"][0]["source_type"], "instructor");
+    assert_eq!(
+        ear["evidence"][0]["assessment"]["source"]["reference"],
+        "Studio lesson note 12"
+    );
 }

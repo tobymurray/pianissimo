@@ -8,7 +8,7 @@ mod dynamics;
 mod evaluation;
 mod history;
 mod measure;
-mod performance;
+use pianissimo_analysis::performance;
 mod profile;
 mod report;
 mod score;
