@@ -3,8 +3,9 @@ use std::collections::BTreeMap;
 use leptos::{prelude::*, task::spawn_local};
 use pianissimo_domain::{
     competency::{
-        inversion_label, Category, Challenge, ComfortReport, Criteria, Curriculum, Evidence,
-        InstructorAssessment, Origin, Outcome, Purpose, ResultSummary, Skill, KEYS,
+        inversion_label, scale_span_label, Category, Challenge, ComfortReport, Criteria,
+        Curriculum, Evidence, InstructorAssessment, Origin, Outcome, Purpose, ResultSummary, Skill,
+        KEYS,
     },
     Hands, API,
 };
@@ -91,6 +92,7 @@ pub fn Competencies(live: Live, page: RwSignal<Page>) -> impl IntoView {
     let detail = RwSignal::new(None::<Detail>);
     let selected = RwSignal::new(String::new());
     let category = RwSignal::new(Category::Scales);
+    let contrary = RwSignal::new(false);
     let syllabus_board = RwSignal::new(None::<&'static str>);
     let family = RwSignal::new(String::from("scale-major"));
     let octaves = RwSignal::new(1u8);
@@ -189,6 +191,7 @@ pub fn Competencies(live: Live, page: RwSignal<Page>) -> impl IntoView {
             {
                 family.set(skill.family_id.clone());
                 octaves.set(skill.octaves.unwrap_or(1));
+                contrary.set(!skill.motion.is_similar());
             }
         });
         open.run(id);
@@ -221,10 +224,18 @@ pub fn Competencies(live: Live, page: RwSignal<Page>) -> impl IntoView {
             <div role="status" class="practice-feedback">{move || error.get()}</div>
             {move || catalog.with(|data| data.as_ref().map(|data| {
                 let category = category.get();
-                let skills: Vec<_> = data.skills.iter().filter(|skill| skill.category == category).collect();
+                let contrary_view = category == Category::Scales && contrary.get();
+                let skills: Vec<_> = data.skills.iter().filter(|skill| {
+                    skill.category == category && (!skill.motion.is_similar()) == contrary_view
+                }).collect();
                 let reliable = skills.iter().filter(|skill| data.progress.get(&skill.id).is_some_and(|progress| progress.historical_level >= 3)).count();
                 let due = skills.iter().filter(|skill| data.progress.get(&skill.id).is_some_and(|progress| progress.needs_reassessment)).count();
-                let family_id = family.get();
+                let requested_family = family.get();
+                let family_id = if skills.iter().any(|skill| skill.family_id == requested_family) {
+                    requested_family
+                } else {
+                    skills.first().map(|skill| skill.family_id.clone()).unwrap_or_default()
+                };
                 let requested_range = octaves.get();
                 let ranges: std::collections::BTreeSet<u8> = skills.iter().filter(|skill| skill.family_id == family_id)
                     .filter_map(|skill| skill.octaves).collect();
@@ -247,22 +258,33 @@ pub fn Competencies(live: Live, page: RwSignal<Page>) -> impl IntoView {
                             skill.family_id == family_id && skill.octaves.is_none_or(|range| range == visible_range)
                                 && (category == Category::Scales || skill.hands == Some(selected_hand))
                         }).collect();
-                        let columns: Vec<_> = if category == Category::Scales {
-                            [Hands::Left, Hands::Right, Hands::Both].map(|hand| (Some(hand), None, hand_label(hand))).into()
+                        let columns: Vec<_> = if contrary_view {
+                            let separations: std::collections::BTreeSet<_> = filtered.iter()
+                                .filter_map(|skill| skill.motion.separation()).collect();
+                            separations.into_iter().map(|distance| {
+                                let label = if distance == 0 { "Shared starting key".into() }
+                                    else { format!("{distance} semitones apart") };
+                                (Some(Hands::Both), None, Some(distance), label)
+                            }).collect()
+                        } else if category == Category::Scales {
+                            [Hands::Left, Hands::Right, Hands::Both].map(|hand| {
+                                (Some(hand), None, None, hand_label(hand).to_string())
+                            }).into()
                         } else {
                             (0..=filtered.iter().filter_map(|skill| skill.inversion).max().unwrap_or(0))
-                                .map(|inversion| (None, Some(inversion), inversion_label(inversion))).collect()
+                                .map(|inversion| (None, Some(inversion), None, inversion_label(inversion).to_string())).collect()
                         };
                         let range_options = ranges.iter().map(|range| view! {
-                            <option value=range.to_string()>{format!("{range} octave{}", if *range == 1 { "" } else { "s" })}</option>
+                            <option value=range.to_string()>{scale_span_label(*range)}</option>
                         }).collect_view();
-                        let heading = columns.iter().map(|(_, _, title)| view!{ <th scope="col">{*title}</th> }).collect_view();
+                        let heading = columns.iter().map(|(_, _, _, title)| view!{ <th scope="col">{title.clone()}</th> }).collect_view();
                         let other_skills = data.skills.iter().filter(|skill| skill.category == category && skill.key.is_none())
                             .map(|skill| skill_list_entry(skill, progress)).collect::<Vec<_>>();
                         let rows = KEYS.iter().enumerate().map(|(key, name)| {
-                            let cells = columns.iter().map(|(hand, inversion, _)| {
+                            let cells = columns.iter().map(|(hand, inversion, separation, _)| {
                                 let skill = filtered.iter().find(|item| item.key == Some(key as u8)
-                                    && hand.is_none_or(|value| item.hands == Some(value)) && item.inversion == *inversion);
+                                    && hand.is_none_or(|value| item.hands == Some(value))
+                                    && item.inversion == *inversion && item.motion.separation() == *separation);
                                 view! { <td>{skill.map(|skill| {
                                     let state = progress.get(&skill.id);
                                     let number = state.map_or(0, |item| item.historical_level);
@@ -283,6 +305,19 @@ pub fn Competencies(live: Live, page: RwSignal<Page>) -> impl IntoView {
                         }).collect_view();
                         view! {
                             <div class="competency-filters">
+                                {(category == Category::Scales).then(|| view! {
+                                    <label>"Motion"
+                                        <select prop:value=if contrary_view { "contrary" } else { "similar" }
+                                            on:change=move |event| {
+                                                contrary.set(event_target_value(&event) == "contrary");
+                                                detail.set(None);
+                                                selected.set(String::new());
+                                            }>
+                                            <option value="similar">"Similar motion"</option>
+                                            <option value="contrary">"Contrary motion"</option>
+                                        </select>
+                                    </label>
+                                })}
                                 <label>{if category == Category::Scales { "Scale type" } else { "Chord quality" }}
                                     <select prop:value=family_id on:change=move |event| family.set(event_target_value(&event))>{families}</select>
                                 </label>

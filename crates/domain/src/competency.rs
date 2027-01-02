@@ -84,6 +84,11 @@ pub enum Template {
         #[serde(default)]
         descending: Vec<u8>,
         octaves: Vec<u8>,
+        /// A zero span denotes a five-note scale from the tonic to a fifth.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        contrary_spans: Vec<u8>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        contrary_offsets: Vec<ContraryOffset>,
     },
     Chord {
         intervals: Vec<u8>,
@@ -99,6 +104,48 @@ pub enum Template {
     Instructor,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContraryOffset {
+    pub left_start: u8,
+    pub right_start: u8,
+    pub octaves: u8,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ScaleMotion {
+    #[default]
+    Similar,
+    Contrary {
+        left_start: u8,
+        right_start: u8,
+    },
+}
+
+impl ScaleMotion {
+    pub fn is_similar(&self) -> bool {
+        matches!(self, Self::Similar)
+    }
+
+    pub fn separation(self) -> Option<u8> {
+        match self {
+            Self::Similar => None,
+            Self::Contrary {
+                left_start,
+                right_start,
+            } => right_start.checked_sub(left_start),
+        }
+    }
+}
+
+pub fn scale_span_label(octaves: u8) -> String {
+    match octaves {
+        0 => "To the fifth".into(),
+        1 => "1 octave".into(),
+        octaves => format!("{octaves} octaves"),
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Skill {
     pub id: String,
@@ -107,8 +154,11 @@ pub struct Skill {
     pub category: Category,
     pub key: Option<u8>,
     pub hands: Option<Hands>,
+    /// For a contrary-motion scale, zero represents the fifth.
     pub octaves: Option<u8>,
     pub inversion: Option<u8>,
+    #[serde(default, skip_serializing_if = "ScaleMotion::is_similar")]
+    pub motion: ScaleMotion,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -169,6 +219,8 @@ pub struct CheckIn {
 pub struct Challenge {
     pub skill_id: String,
     pub category: Category,
+    #[serde(default, skip_serializing_if = "ScaleMotion::is_similar")]
+    pub motion: ScaleMotion,
     #[serde(flatten)]
     pub reference: ChallengeRef,
     pub purpose: Purpose,
@@ -251,6 +303,7 @@ impl Curriculum {
                         hands: None,
                         octaves: None,
                         inversion: None,
+                        motion: ScaleMotion::Similar,
                     });
                     continue;
                 }
@@ -292,10 +345,30 @@ impl Curriculum {
                                 hands: Some(hand),
                                 octaves: (family.category != Category::Chords).then_some(octave),
                                 inversion,
+                                motion: ScaleMotion::Similar,
                             });
                         }
                     }
                 }
+            }
+            if let Template::Scale {
+                contrary_spans,
+                contrary_offsets,
+                ..
+            } = &family.template
+            {
+                let shared = (0..12).flat_map(|key| {
+                    contrary_spans.iter().map(move |&octaves| ContraryOffset {
+                        left_start: 60 + key,
+                        right_start: 60 + key,
+                        octaves,
+                    })
+                });
+                skills.extend(
+                    shared
+                        .chain(contrary_offsets.iter().copied())
+                        .map(|start| contrary_skill(family, start)),
+                );
             }
         }
         skills
@@ -314,9 +387,15 @@ impl Curriculum {
         let mut prerequisite = Vec::new();
         if skill.hands == Some(Hands::Both) {
             prerequisite.extend(skills.iter().filter(|other| {
+                let key = match (skill.motion, other.hands) {
+                    (ScaleMotion::Contrary { right_start, .. }, Some(Hands::Right)) => {
+                        Some(right_start % 12)
+                    }
+                    _ => skill.key,
+                };
                 other.family_id == skill.family_id
-                    && other.key == skill.key
-                    && other.octaves == skill.octaves
+                    && other.key == key
+                    && other.octaves == skill.octaves.map(|span| span.max(1))
                     && other.inversion == skill.inversion
                     && matches!(other.hands, Some(Hands::Left | Hands::Right))
             }));
@@ -328,6 +407,7 @@ impl Curriculum {
                 other.family_id == skill.family_id
                     && other.key == skill.key
                     && other.hands == skill.hands
+                    && other.motion == skill.motion
                     && other.inversion == root_inversion
                     && other.octaves == skill.octaves.map(|_| 1)
             }) {
@@ -339,6 +419,7 @@ impl Curriculum {
                 &other.family_id == id
                     && (other.key.is_none()
                         || (other.key == skill.key && other.hands == skill.hands))
+                    && other.motion == skill.motion
                     && other.inversion.unwrap_or(0) == 0
                     && other.octaves.unwrap_or(1) == 1
             }) {
@@ -386,12 +467,15 @@ impl Curriculum {
                 "Apply this skill in a new musical context. {}",
                 family.rubric.join(" ")
             )
-        } else {
+        } else if skill.motion.is_similar() {
             family.instruction.clone()
+        } else {
+            "Start from the indicated key or keys. Move outward with the left hand descending and the right hand ascending. Turn together and return to the starting position once, in even eighth notes.".into()
         };
         Ok(Challenge {
             skill_id: skill.id.clone(),
             category: skill.category,
+            motion: skill.motion,
             reference: ChallengeRef {
                 challenge_id: format!("{}-{}", skill.id, purpose.suffix()),
                 revision: family.revision,
@@ -486,8 +570,31 @@ impl Challenge {
             limits,
         } = &self.criteria
         {
+            let start = if let ScaleMotion::Contrary {
+                left_start,
+                right_start,
+            } = self.motion
+            {
+                Some(if left_start == right_start {
+                    format!("Start together on {}.", note_name(left_start))
+                } else {
+                    format!(
+                        "Start on {} (left) and {} (right).",
+                        note_name(left_start),
+                        note_name(right_start)
+                    )
+                })
+            } else {
+                None
+            };
             let text = if self.purpose == Purpose::Guided || self.category == Category::Rhythm {
-                target_text(moments, *subdivision)
+                let pattern = target_text(moments, *subdivision);
+                match start {
+                    Some(start) => format!("{start} {pattern}"),
+                    None => pattern,
+                }
+            } else if let Some(start) = start {
+                start
             } else {
                 let starts = &moments[0].pitches;
                 if self.category == Category::Chords {
@@ -617,8 +724,124 @@ fn note_name(pitch: u8) -> String {
     )
 }
 
+fn contrary_skill(family: &Family, start: ContraryOffset) -> Skill {
+    let left = usize::from(start.left_start % 12);
+    let right = usize::from(start.right_start % 12);
+    let keys = if left == right {
+        KEYS[left].into()
+    } else {
+        format!("{} / {}", KEYS[left], KEYS[right])
+    };
+    let tonic = if left == right {
+        KEY_IDS[left].to_string()
+    } else {
+        format!("{}-{}", KEY_IDS[left], KEY_IDS[right])
+    };
+    let span = if start.octaves == 0 {
+        "fifth".into()
+    } else {
+        format!("{}oct", start.octaves)
+    };
+    Skill {
+        id: format!("{}-{tonic}-contrary-{span}", family.id),
+        family_id: family.id.clone(),
+        title: format!(
+            "{keys} {} · contrary motion · {}",
+            family.title,
+            scale_span_label(start.octaves).to_lowercase()
+        ),
+        category: Category::Scales,
+        key: Some(left as u8),
+        hands: Some(Hands::Both),
+        octaves: Some(start.octaves),
+        inversion: None,
+        motion: ScaleMotion::Contrary {
+            left_start: start.left_start,
+            right_start: start.right_start,
+        },
+    }
+}
+
+/// Generates the outward and inward pitch pairs in playing order. The shared
+/// starting key is one physical attack even though the two parts meet there.
+fn contrary_moments(
+    left_start: u8,
+    right_start: u8,
+    span: u8,
+    ascending: &[u8],
+    descending: &[u8],
+) -> Vec<Moment> {
+    let descending = if descending.is_empty() {
+        ascending
+    } else {
+        descending
+    };
+    let offsets = |degrees: &[u8], down: bool| {
+        let steps = if down {
+            std::iter::once(0)
+                .chain(degrees.iter().rev().map(|degree| 12 - degree))
+                .take(degrees.len())
+                .collect::<Vec<_>>()
+        } else {
+            degrees.to_vec()
+        };
+        let octaves = span.max(1);
+        let size = if span == 0 { 5 } else { usize::MAX };
+        (0..octaves)
+            .flat_map(|octave| steps.iter().map(move |offset| octave * 12 + offset))
+            .chain([octaves * 12])
+            .take(size)
+            .collect::<Vec<_>>()
+    };
+    let left_out = offsets(descending, true);
+    let right_out = offsets(ascending, false);
+    let left_back = offsets(ascending, true);
+    let right_back = offsets(descending, false);
+    left_out
+        .into_iter()
+        .zip(right_out)
+        .chain(
+            left_back
+                .into_iter()
+                .rev()
+                .zip(right_back.into_iter().rev())
+                .skip(1),
+        )
+        .enumerate()
+        .map(|(index, (left, right))| {
+            let left = left_start - left;
+            let right = right_start + right;
+            Moment {
+                step: index as u16,
+                pitches: if left == right {
+                    vec![left]
+                } else {
+                    vec![left, right]
+                },
+            }
+        })
+        .collect()
+}
+
 fn moments(skill: &Skill, template: &Template) -> (u8, Vec<Moment>) {
     let octaves = skill.octaves.unwrap_or(1);
+    if let (
+        Template::Scale {
+            ascending,
+            descending,
+            ..
+        },
+        ScaleMotion::Contrary {
+            left_start,
+            right_start,
+        },
+    ) = (template, skill.motion)
+    {
+        return (
+            2,
+            contrary_moments(left_start, right_start, octaves, ascending, descending),
+        );
+    }
     let stepwise = |first: &[u8], down: &[u8]| {
         let up: Vec<_> = (0..octaves)
             .flat_map(|octave| first.iter().map(move |interval| interval + octave * 12))
@@ -764,6 +987,73 @@ mod tests {
                 .collect();
             assert_eq!(keys, (0..12).collect(), "{}", family.id);
         }
+    }
+
+    #[test]
+    fn contrary_motion_scores_the_fifth_turn_and_shared_return() {
+        let curriculum = Curriculum::builtin();
+        let skills = curriculum.skills();
+        let target = |id: &str| {
+            let skill = skills.iter().find(|skill| skill.id == id).unwrap();
+            let challenge = curriculum
+                .challenge(skill, Purpose::Independent, None)
+                .unwrap();
+            assert!(!challenge.motion.is_similar());
+            let Criteria::Midi { moments, .. } = challenge.criteria else {
+                panic!()
+            };
+            moments
+                .into_iter()
+                .map(|moment| moment.pitches)
+                .collect::<Vec<_>>()
+        };
+        let fifth = target("scale-major-c-contrary-fifth");
+        assert_eq!(
+            fifth,
+            vec![
+                vec![60],
+                vec![59, 62],
+                vec![57, 64],
+                vec![55, 65],
+                vec![53, 67],
+                vec![55, 65],
+                vec![57, 64],
+                vec![59, 62],
+                vec![60],
+            ]
+        );
+        let octave = target("scale-major-c-contrary-1oct");
+        assert_eq!(octave.len(), 15);
+        assert_eq!(octave[7], vec![48, 72]);
+        let two_octaves = target("scale-major-c-contrary-2oct");
+        assert_eq!(two_octaves.len(), 29);
+        assert_eq!(two_octaves[14], vec![36, 84]);
+        let offset = target("scale-chromatic-fs-bb-contrary-2oct");
+        assert_eq!(offset.len(), 49);
+        assert_eq!(offset[0], vec![54, 58]);
+        assert_eq!(offset[24], vec![30, 82]);
+        assert_eq!(offset[48], vec![54, 58]);
+    }
+
+    #[test]
+    fn contrary_melodic_minor_uses_each_hands_direction() {
+        let curriculum = Curriculum::builtin();
+        let skills = curriculum.skills();
+        let skill = skills
+            .iter()
+            .find(|skill| skill.id == "scale-melodic-minor-c-contrary-1oct")
+            .unwrap();
+        let challenge = curriculum
+            .challenge(skill, Purpose::Independent, None)
+            .unwrap();
+        let Criteria::Midi { moments, .. } = challenge.criteria else {
+            panic!()
+        };
+        assert_eq!(moments[1].pitches, vec![58, 62]);
+        assert_eq!(moments[6].pitches, vec![50, 71]);
+        assert_eq!(moments[7].pitches, vec![48, 72]);
+        assert_eq!(moments[8].pitches, vec![50, 70]);
+        assert_eq!(moments[13].pitches, vec![59, 62]);
     }
 
     #[test]

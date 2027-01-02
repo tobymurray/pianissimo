@@ -49,7 +49,7 @@
         {"id": "staccato-minor", "keys": ["F"], "forms": ["harmonic-minor", "melodic-minor"], "hands": "separate", "span": 2, "pattern": "similar", "articulation": "staccato"},
         {"id": "contrary-major", "keys": ["D♭"], "forms": ["major"], "hands": "both", "span": 2, "pattern": "contrary", "articulation": "legato"},
         {"id": "contrary-minor", "keys": ["C♯"], "forms": ["harmonic-minor"], "hands": "both", "span": 2, "pattern": "contrary", "articulation": "legato"},
-        {"id": "chromatic-contrary", "keys": ["F♯(LH)/A♯(RH)"], "forms": ["chromatic"], "hands": "both", "span": 2, "pattern": "contrary_offset", "articulation": "legato"}
+        {"id": "chromatic-contrary", "keys": ["F♯ (left) / A♯ (right)"], "starting_keys": ["F♯", "A♯"], "forms": ["chromatic"], "hands": "both", "span": 2, "pattern": "contrary_offset", "articulation": "legato"}
       ]},
       {"id": "6", "label": "Grade 6", "page": 39, "bpm": 72, "notes_per_beat": 4, "beat": "half", "groups": [
         {"id": "major", "keys": ["D", "F", "A♭", "B"], "forms": ["major"], "hands": "both", "span": 4, "pattern": "similar", "articulation": "either"},
@@ -69,7 +69,7 @@
         {"id": "apart-minor", "keys": ["C♯", "E", "G", "B♭"], "forms": ["harmonic-minor"], "hands": "both", "span": 4, "pattern": "thirds_apart", "articulation": "either", "bpm": 60},
         {"id": "legato-thirds", "keys": ["G"], "forms": ["major"], "hands": "separate", "span": 2, "pattern": "double_thirds", "articulation": "legato", "bpm": 46},
         {"id": "staccato-thirds", "keys": ["G"], "forms": ["major"], "hands": "separate", "span": 2, "pattern": "double_thirds", "articulation": "staccato", "bpm": 54},
-        {"id": "chromatic-contrary", "keys": ["C♯(LH)/E(RH)"], "forms": ["chromatic"], "hands": "both", "span": 2, "pattern": "contrary_offset", "articulation": "either"}
+        {"id": "chromatic-contrary", "keys": ["C♯ (left) / E (right)"], "starting_keys": ["C♯", "E"], "forms": ["chromatic"], "hands": "both", "span": 2, "pattern": "contrary_offset", "articulation": "either"}
       ]},
       {"id": "8", "label": "Grade 8", "page": 45, "bpm": 88, "notes_per_beat": 4, "beat": "half", "groups": [
         {"id": "major", "keys": ["C", "E♭", "F♯", "A"], "forms": ["major"], "hands": "both", "span": 4, "pattern": "similar", "articulation": "either"},

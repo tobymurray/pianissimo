@@ -1,7 +1,9 @@
 //! Published scale requirements, kept distinct from Pianissimo's progression rules.
 use serde::{Deserialize, Serialize};
 
-use super::{CompetencyProfile, Criteria, Origin, Outcome, Purpose, RecordingRef, Skill};
+use super::{
+    CompetencyProfile, Criteria, Origin, Outcome, Purpose, RecordingRef, ScaleMotion, Skill,
+};
 use crate::Hands;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -72,6 +74,8 @@ pub struct Group {
     pub bpm: Option<u16>,
     pub alternative_bpm: Option<u16>,
     pub notes_per_beat: Option<u8>,
+    /// Pitch classes for left and right starts in a contrary-motion offset row.
+    pub starting_keys: Option<[String; 2]>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
@@ -211,23 +215,11 @@ impl Board {
                 for &hand in hands {
                     let bpm = group.bpm.unwrap_or(level.bpm);
                     let notes_per_beat = group.notes_per_beat.unwrap_or(level.notes_per_beat);
-                    let skill_ids: Vec<_> = if group.pattern == Pattern::Similar {
-                        skills
-                            .iter()
-                            .filter(|skill| {
-                                skill.key == pitch_class(key)
-                                    && skill.key.is_some()
-                                    && skill.hands == Some(hand)
-                                    && skill.octaves == Some(group.span)
-                                    && group.forms.iter().any(|form| {
-                                        skill.family_id.strip_prefix("scale-") == Some(form)
-                                    })
-                            })
-                            .map(|skill| skill.id.clone())
-                            .collect()
-                    } else {
-                        Vec::new()
-                    };
+                    let skill_ids: Vec<_> = skills
+                        .iter()
+                        .filter(|skill| group.matches_skill(key, hand, skill))
+                        .map(|skill| skill.id.clone())
+                        .collect();
                     let evidence = skill_ids
                         .iter()
                         .filter_map(|id| profile.competencies.get(id))
@@ -303,6 +295,45 @@ impl Board {
             errata: self.errata.clone(),
             pace: self.pace,
             rows,
+        }
+    }
+}
+
+impl Group {
+    fn matches_skill(&self, key: &str, hand: Hands, skill: &Skill) -> bool {
+        if skill.hands != Some(hand)
+            || skill.octaves != Some(self.span)
+            || !self
+                .forms
+                .iter()
+                .any(|form| skill.family_id.strip_prefix("scale-") == Some(form))
+        {
+            return false;
+        }
+        match (self.pattern, skill.motion) {
+            (Pattern::Similar, ScaleMotion::Similar) => {
+                skill.key.is_some() && skill.key == pitch_class(key)
+            }
+            (
+                Pattern::Contrary,
+                ScaleMotion::Contrary {
+                    left_start,
+                    right_start,
+                },
+            ) => left_start == right_start && Some(left_start % 12) == pitch_class(key),
+            (
+                Pattern::ContraryOffset,
+                ScaleMotion::Contrary {
+                    left_start,
+                    right_start,
+                },
+            ) => self.starting_keys.as_ref().is_some_and(|[left, right]| {
+                Some(left_start % 12) == pitch_class(left)
+                    && Some(right_start % 12) == pitch_class(right)
+                    && right_start.checked_sub(left_start)
+                        == Some((right_start % 12 + 12 - left_start % 12) % 12)
+            }),
+            _ => false,
         }
     }
 }
@@ -418,8 +449,53 @@ mod tests {
         assert!(view
             .rows
             .iter()
-            .filter(|row| row.pattern != Pattern::Similar)
+            .filter(|row| !matches!(
+                row.pattern,
+                Pattern::Similar | Pattern::Contrary | Pattern::ContraryOffset
+            ))
             .all(|row| row.skill_ids.is_empty()));
+    }
+
+    #[test]
+    fn routes_contrary_motion_takes_to_the_exact_syllabus_span() {
+        let expected = [("abrsm", "initial", 0), ("abrsm", "1", 1), ("rcm", "1", 2)];
+        for (skill_id, matching_level) in [
+            ("scale-major-c-contrary-fifth", 0),
+            ("scale-major-c-contrary-1oct", 1),
+            ("scale-major-c-contrary-2oct", 2),
+        ] {
+            let (skills, profile) = profile(skill_id, 72.0);
+            let boards = boards();
+            for (index, (id, level, span)) in expected.into_iter().enumerate() {
+                let board = boards.iter().find(|board| board.id == id).unwrap();
+                let level = board.levels.iter().find(|entry| entry.id == level).unwrap();
+                let view = board.checklist(level, &skills, &profile);
+                let row = view
+                    .rows
+                    .iter()
+                    .find(|row| row.pattern == Pattern::Contrary && row.key == "C")
+                    .unwrap();
+                assert_eq!(row.span, span);
+                assert_eq!(row.evidence.is_some(), matching_level == index);
+                assert!(view
+                    .rows
+                    .iter()
+                    .filter(|row| row.pattern == Pattern::Similar)
+                    .all(|row| row.evidence.is_none()));
+            }
+        }
+        let (skills, profile) = profile("scale-chromatic-fs-bb-contrary-2oct", 120.0);
+        let board = &boards()[0];
+        for (id, should_match) in [("5", true), ("7", false)] {
+            let level = board.levels.iter().find(|level| level.id == id).unwrap();
+            let view = board.checklist(level, &skills, &profile);
+            let row = view
+                .rows
+                .iter()
+                .find(|row| row.pattern == Pattern::ContraryOffset)
+                .unwrap();
+            assert_eq!(row.evidence.is_some(), should_match);
+        }
     }
 
     #[test]
@@ -445,7 +521,10 @@ mod tests {
                 assert!(view
                     .rows
                     .iter()
-                    .filter(|row| row.pattern == Pattern::Similar)
+                    .filter(|row| matches!(
+                        row.pattern,
+                        Pattern::Similar | Pattern::Contrary | Pattern::ContraryOffset
+                    ))
                     .all(|row| row.skill_ids.len() == row.forms.len()));
             }
         }

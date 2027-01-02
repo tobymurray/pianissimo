@@ -58,7 +58,21 @@ try {
         .getByRole("button", { name: "Launch check-in" }).click();
     await page.getByRole("heading", { name: "C Major · right hand · 2 octaves", exact: true }).waitFor();
     await page.getByText("Practice ceiling · 1:30", { exact: true }).waitFor();
-    console.log("PASS: competency matrices, skill details, instructor import, and direct challenge launch");
+    await page.getByRole("button", { name: "Competencies", exact: true }).click();
+    await page.getByRole("button", { name: "ABRSM", exact: true }).click();
+    const fifth = page.getByRole("row").filter({ hasText: "C Major" })
+        .filter({ hasText: "Both hands · To the fifth · Contrary motion from a shared starting key" });
+    await fifth.getByRole("button", { name: "Open Major skill" }).click();
+    await page.getByRole("heading", { name: "C Major · contrary motion · to the fifth", exact: true }).waitFor();
+    assert.equal(await page.getByRole("combobox", { name: /^Motion/ }).inputValue(), "contrary");
+    assert.equal(await page.getByLabel("Range").inputValue(), "0");
+    await page.getByLabel("Range").selectOption("2");
+    await page.getByRole("button", { name: /C Major · contrary motion · 2 octaves/ }).click();
+    await page.getByRole("listitem").filter({ hasText: "Independent" })
+        .getByRole("button", { name: "Launch check-in" }).click();
+    await page.getByRole("heading", { name: "C Major · contrary motion · 2 octaves", exact: true }).waitFor();
+    await page.getByText("Start together on C4.", { exact: true }).waitFor();
+    console.log("PASS: competency matrices, instructor import, and contrary-motion syllabus and check-in flows");
 } finally {
     await browser.close();
 }

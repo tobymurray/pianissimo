@@ -7,6 +7,20 @@ performance use challenge lists. Prerequisites are suggestions for
 planning practice. Parallel study and review in another order remain
 available.
 
+Use **Scales → Motion** to switch between similar and contrary motion.
+Contrary-motion ranges are tracked independently of similar-motion skills.
+The foundation includes major scales to the fifth, one- and two-octave
+major and minor scales, and chromatic variants. Chromatic check-ins also
+include the published ABRSM starts a major third (F♯ / A♯) and minor third
+(C♯ / E) apart.
+
+The check-in starts with the indicated MIDI key or pitch pair. The left hand
+moves down and the right hand moves up. Both turn and return together.
+Scoring compares the ordered pitch pairs and the timing between onsets,
+including the turnaround. A unison at the beginning or end is one expected
+key attack. MIDI verifies that the shared key sounded and provides no hand
+or fingering attribution for that event.
+
 ## ABRSM and RCM scale checklists
 
 The **Skills**, **ABRSM**, and **RCM** views share the same recordings.
@@ -26,10 +40,11 @@ Pianissimo check-in tolerance applied to its published pace.
 
 The pace indicator represents matched pitches and demonstrated speed.
 Memory and articulation remain review conditions. ABRSM rows report
-whether MIDI pedal use was observed, and patterns such as five-finger
-exercises, contrary motion, formula patterns, and double thirds are included
-for manual review. No syllabus view awards an exam grade or changes the
-Pianissimo competency level.
+whether MIDI pedal use was observed. Contrary-motion rows link to a check-in
+with the required start and range. Five-finger exercises, formula patterns,
+and double thirds are included for manual review. The checklists describe
+technical evidence independently of exam grades and Pianissimo competency
+levels.
 
 Read a checklist as JSON with
 `GET /api/v1/competencies/syllabuses/{board}/{level}`, for example
@@ -55,7 +70,7 @@ as follows.
 
 | Template | Parameters and generated activity |
 | --- | --- |
-| `scale` | Semitone offsets, optional distinct descending offsets, octave choices. All 12 roots and left, right, or both hands. One ascent and descent. |
+| `scale` | Semitone offsets, optional distinct descending offsets, octave choices, and optional contrary-motion spans and starting pairs. Similar motion covers all 12 roots and left, right, or both hands. Contrary motion uses both hands. |
 | `chord` | Chord interval set. All roots, left or right hand, and every inversion. Four attacks of the specified voicing. |
 | `arpeggio` | Chord interval set and octave choices. All roots, hands, and inversions. One ascent and descent. |
 | `rhythm` | Onset positions in integer subdivisions. The built-in exercises use middle C and eighth notes. |

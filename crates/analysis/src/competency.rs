@@ -280,6 +280,10 @@ mod tests {
     fn passes_full_scale_chord_arpeggio_and_syncopation_at_target_tempo() {
         for id in [
             "scale-major-c-both-1oct",
+            "scale-major-c-contrary-fifth",
+            "scale-major-c-contrary-1oct",
+            "scale-major-c-contrary-2oct",
+            "scale-chromatic-fs-bb-contrary-2oct",
             "chord-dominant-7-eb-left-inv2",
             "arp-minor-7-fs-right-2oct-inv3",
             "rhythm-syncopation",
@@ -288,6 +292,26 @@ mod tests {
             let result = score_take(&metadata, &midi(&moments, interval), 1).unwrap();
             assert_eq!(result.outcome, Outcome::Passed, "{id}: {result:?}");
         }
+    }
+
+    #[test]
+    fn similar_motion_does_not_pass_as_contrary_motion() {
+        let (metadata, expected, interval) = fixture("scale-major-c-contrary-1oct");
+        let (_, parallel, _) = fixture("scale-major-c-both-1oct");
+        assert_eq!(
+            score_take(&metadata, &midi(&parallel, interval), 1)
+                .unwrap()
+                .outcome,
+            Outcome::BelowCriteria
+        );
+        let mut wrong_turn = expected;
+        wrong_turn[7].pitches[1] -= 2;
+        assert_eq!(
+            score_take(&metadata, &midi(&wrong_turn, interval), 1)
+                .unwrap()
+                .outcome,
+            Outcome::BelowCriteria
+        );
     }
 
     #[test]
