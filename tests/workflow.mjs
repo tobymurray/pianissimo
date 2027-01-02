@@ -107,10 +107,12 @@ async function stop(child) {
 function startPiano() {
     const piano = start("examples/simulated-fp10", [pianoName]);
     let sent = [];
+    piano.received = [];
     let finished;
     createInterface({ input: piano.stdout }).on("line", (line) => {
         const [kind, ...numbers] = line.split(" ");
         if (kind === "sent") sent.push(numbers.map(Number));
+        if (kind === "received") piano.received.push(numbers.map(Number));
         if (kind === "metronome") piano.pressed.push(Number(numbers[0]));
         if (kind === "done") finished();
     });
@@ -409,6 +411,76 @@ try {
     const length = Date.parse(finished.session.ended_at) - Date.parse(finished.session.started_at);
     assert.ok(Math.abs(length - finished.session.elapsed_us / 1000) <= 1);
     assert.deepEqual(finished.session.takes.map((take) => take.student_comments), ["Second chord was late.", "My best one.", null]);
+
+    // Real ALSA transport, including deliberate reference-channel echo from the
+    // simulated piano. A second iPad tab follows the daemon's transport state.
+    const score = readFileSync(path.join(root, "tests/fixtures/reference-performance.musicxml"), "utf8");
+    const playbackLesson = {
+        schema_version: 1, id: "reference-workflow", title: "Reference workflow",
+        exercises: [{ id: "duet", title: "Duet", recording: true, content: { type: "music_xml", xml: score } }],
+    };
+    await button("Practice").click();
+    const replace = await context.request.put(api("/lesson"), { data: playbackLesson });
+    assert.equal(replace.status(), 200, await replace.text());
+    await page.getByRole("heading", { name: "Duet", level: 1 }).waitFor();
+    const peer = await context.newPage();
+    await peer.goto(web.url);
+    await peer.getByRole("heading", { name: "Duet", level: 1 }).waitFor();
+    await page.getByRole("combobox", {name: "Pianissimo plays"}).selectOption("left");
+    await page.getByRole("combobox", {name: "Through measure"}).selectOption("0");
+    await page.getByRole("checkbox", {name: "Count-in"}).check();
+    await button("Record").click();
+    await button("Stop recording").waitFor();
+    piano.received.length = 0;
+    await button("Play reference").click();
+    await peer.locator(".reference-measure").filter({ hasText: "Count-in" }).waitFor();
+    const firstLeft = await until(() => piano.received.find(([, status, pitch]) => status === 0x92 && pitch === 50),
+        "the reference's left hand");
+    const prelude = piano.received.filter(([, status]) => status === 0x93);
+    assert.equal(prelude.length, 2, "2/4 count-in contains two attacks");
+    assert.ok(Math.abs(firstLeft[0] - prelude[0][0] - 1_000_000) < 30_000, "count-in and music share one clock");
+    assert.ok(Math.abs(prelude[1][0] - prelude[0][0] - 500_000) < 30_000);
+    await peer.locator(".reference-measure-highlight").waitFor({ state: "attached" });
+    const own = await piano.play("on 62 67", "wait 50", "off 62 12");
+    await button("Pause reference").click();
+    await peer.getByRole("button", { name: "Resume reference" }).waitFor();
+    await until(() => piano.received.some(([, status, pitch]) => status === 0x82 && pitch === 50), "pause to release the held key");
+    await until(() => piano.received.some(([, status, controller, value]) => status === 0xb2 && controller === 64 && value === 0), "pause to release sustain");
+    assert.ok(!piano.received.some(([, status]) => status === 0x91), "the student supplies the right hand");
+    await button("Stop").click();
+    await button("Stop recording").click();
+    await button("Keep take").click();
+    const duet = await exportWith(page, page.getByRole("link", { name: "Export session" }));
+    const [duetTake] = duet.session.takes;
+    const duetMetadata = readJson(path.join(duet.directory, duetTake.metadata_path));
+    assert.deepEqual(duetMetadata.reference.map((window) => [window.count_in, window.options.hands]), [[true, "left"], [false, "left"]]);
+    assertPerformance(path.join(duet.directory, duetTake.midi_path), duetMetadata, own);
+    const duetAnalysis = spawnSync(path.join(binaries, "pianissimo-analyse"), [duet.archive], { encoding: "utf8" });
+    assert.equal(duetAnalysis.status, 0, duetAnalysis.stderr);
+    const [referenceReport] = JSON.parse(duetAnalysis.stdout).exercises[0].takes;
+    assert.equal(referenceReport.prescribed, null);
+    assert.equal(referenceReport.reference[0].status, "unavailable");
+    assert.equal(referenceReport.reference[1].status, "compared");
+    assert.ok(referenceReport.reference[1].expected >= 3);
+    await page.getByRole("checkbox", {name: "Count-in"}).uncheck();
+    await page.getByRole("checkbox", {name: "Loop", exact: true}).check();
+    await button("Play reference").click();
+    await until(async () => (await state()).recorder.reference?.loop_number >= 1, "the next loop");
+    await button("Stop").click();
+    await peer.getByRole("button", { name: "Play reference" }).waitFor();
+    await button("Play reference").click();
+    await peer.getByRole("button", { name: "Pause reference" }).waitFor();
+    piano.kill("SIGTERM");
+    await piano.exited;
+    await until(async () => (await state()).recorder.piano.status === "disconnected", "piano disconnection");
+    assert.equal((await state()).recorder.reference, undefined);
+    const replacementPiano = startPiano();
+    await until(() => replacementPiano.received.some(([, status, controller]) => status === 0xb2 && controller === 120),
+        "all sound off after reconnect");
+    await until(async () => (await state()).recorder.piano.status === "ready", "piano reconnection");
+    assert.equal((await state()).recorder.reference, undefined);
+    assert.ok(!replacementPiano.received.some(([, status]) => (status & 0xf0) === 0x90), "no playback resumes after reconnect");
+    await peer.close();
 
     for (const [width, height] of [[1194, 834], [834, 1194], [390, 844]]) {
         await page.setViewportSize({ width, height });

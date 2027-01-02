@@ -45,7 +45,18 @@ its instructions, the student's progress and comment, and its `takes`.
 | `pedal` | Damper use, and how many changes between different chords it held through |
 | `prescribed` | Comparison with the exercise's `events`, or `null` without any |
 | `prescribed_unavailable` | Why a comparison with the `events` wasn't possible |
+| `reference` | Optional window-by-window measurements for the hand the student supplied during MusicXML reference playback |
 | `improvisation` | Description of the notes the student chose, or `null` if the exercise asks for none |
+
+### reference
+
+Each entry refers to a window in the take metadata. For one-hand accompaniment,
+it gives the expected, matched, missing and extra attacks, and average absolute
+onset error. Its first 48 missed attacks carry expected take time, MIDI pitch,
+printed measure index and visit index within the passage. The analyser does
+not score count-ins or both-hand listening. It does not apply the normal
+whole-exercise assessment to a take that contains reference windows.
+[Reference playback timing and recording](reference-playback.md#timing-midi-and-recording)
 
 ### prescribed
 

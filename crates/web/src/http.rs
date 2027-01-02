@@ -17,7 +17,8 @@ use axum::{
     Json, Router,
 };
 use pianissimo_domain::{
-    ApiError, CaptureCommand, EventFrame, Lesson, LessonSelection, MetronomeCommand,
+    reference::{self, Command as ReferenceCommand, DaemonCommand},
+    ApiError, CaptureCommand, Content, EventFrame, Lesson, LessonSelection, MetronomeCommand,
     PracticeAction, API, LESSON_LIMIT,
 };
 use serde::Deserialize;
@@ -92,6 +93,7 @@ pub fn router(app: App, assets: &Path, access: Access) -> Router {
         )
         .route("/events", get(events))
         .route("/metronome", post(metronome))
+        .route("/reference", get(reference_score).post(reference_transport))
         .route(
             "/lesson",
             get(lesson_status).put(load_lesson).delete(clear_lesson),
@@ -275,6 +277,95 @@ async fn metronome(
     Ok(StatusCode::NO_CONTENT)
 }
 
+fn selected_score(app: &App) -> Result<(String, String)> {
+    let model = app.model();
+    let exercise = model
+        .selection
+        .current_exercise()
+        .ok_or_else(|| invalid("No exercise is selected."))?;
+    let Some(Content::MusicXml { xml, .. }) = &exercise.content else {
+        return Err(invalid("This exercise has no MusicXML score."));
+    };
+    let id = exercise
+        .id
+        .clone()
+        .ok_or_else(|| invalid("The score has no exercise identifier."))?;
+    Ok((id, xml.clone()))
+}
+
+async fn reference_score(State(app): State<App>) -> Result<Json<reference::ScoreInfo>> {
+    let (exercise_id, xml) = selected_score(&app)?;
+    tokio::task::spawn_blocking(move || {
+        let score = reference::interpret(&xml, None).map_err(invalid)?;
+        Ok(Json(reference::ScoreInfo {
+            exercise_id,
+            printed: score.printed,
+            numeric_tempo: score.numeric_tempo,
+            interpreted: score.interpreted,
+            has_left: score
+                .notes
+                .iter()
+                .any(|note| note.hand == reference::Hand::Left),
+            has_right: score
+                .notes
+                .iter()
+                .any(|note| note.hand == reference::Hand::Right),
+        }))
+    })
+    .await
+    .map_err(internal)?
+}
+
+async fn reference_transport(
+    State(app): State<App>,
+    body: CheckedJson<ReferenceCommand>,
+) -> Result<StatusCode> {
+    let command = parse(body)?;
+    let _instrument = app.instrument_lock.lock().await;
+    let command = match command {
+        ReferenceCommand::Play {
+            exercise_id,
+            options,
+        } => {
+            options.validate().map_err(invalid)?;
+            let (selected, xml) = selected_score(&app)?;
+            if selected != exercise_id {
+                return Err(conflict("The selected exercise has changed."));
+            }
+            DaemonCommand::Play {
+                exercise_id,
+                xml,
+                options,
+            }
+        }
+        ReferenceCommand::Pause => DaemonCommand::Pause,
+        ReferenceCommand::Resume => DaemonCommand::Resume,
+        ReferenceCommand::Stop => DaemonCommand::Stop,
+        ReferenceCommand::Seek { measure } => DaemonCommand::Seek { measure },
+        ReferenceCommand::Configure {
+            exercise_id,
+            speed_percent,
+            volume_percent,
+            hands,
+            looping,
+            count_in,
+        } => DaemonCommand::Configure {
+            exercise_id,
+            speed_percent,
+            volume_percent,
+            hands,
+            looping,
+            count_in,
+        },
+    };
+    let result = instrument::reference(&app.daemon, &command).await;
+    if let Ok(observed) = instrument::observe(&app.daemon).await {
+        app.model().observe_instrument(observed);
+    }
+    result.map_err(invalid)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 async fn lesson_status(State(app): State<App>) -> Json<LessonSelection> {
     Json(app.model().selection.clone())
 }
@@ -306,7 +397,11 @@ async fn clear_lesson(State(app): State<App>) -> Result<Json<LessonSelection>> {
 
 async fn set_selection(app: App, selection: LessonSelection) -> Result<Json<LessonSelection>> {
     instrument::collect_playing(&app).await;
+    let _instrument = app.instrument_lock.lock().await;
+    instrument::stop_reference(&app).await.map_err(invalid)?;
+    let model_app = app.clone();
     tokio::task::spawn_blocking(move || {
+        let app = model_app;
         app.model()
             .select(selection.clone(), true)
             .map_err(internal)?;
@@ -335,22 +430,26 @@ async fn navigate(
 ) -> Result<Json<LessonSelection>> {
     let Navigation { direction } = parse(body)?;
     instrument::collect_playing(&app).await;
+    let _instrument = app.instrument_lock.lock().await;
+    let mut selection = app.model().selection.clone();
+    let lesson = selection
+        .lesson
+        .as_ref()
+        .ok_or_else(|| invalid("No lesson is loaded."))?;
+    selection.exercise_index = match direction {
+        Direction::Next => selection
+            .exercise_index
+            .checked_add(1)
+            .filter(|i| *i < lesson.exercises.len()),
+        Direction::Previous => selection.exercise_index.checked_sub(1),
+    }
+    .ok_or_else(|| invalid("There is no exercise in that direction."))?;
+    instrument::stop_reference(&app).await.map_err(invalid)?;
+    let app = app.clone();
     tokio::task::spawn_blocking(move || {
-        let mut model = app.model();
-        let mut selection = model.selection.clone();
-        let lesson = selection
-            .lesson
-            .as_ref()
-            .ok_or_else(|| invalid("No lesson is loaded."))?;
-        selection.exercise_index = match direction {
-            Direction::Next => selection
-                .exercise_index
-                .checked_add(1)
-                .filter(|i| *i < lesson.exercises.len()),
-            Direction::Previous => selection.exercise_index.checked_sub(1),
-        }
-        .ok_or_else(|| invalid("There is no exercise in that direction."))?;
-        model.select(selection.clone(), false).map_err(internal)?;
+        app.model()
+            .select(selection.clone(), false)
+            .map_err(internal)?;
         Ok(Json(selection))
     })
     .await
@@ -371,6 +470,10 @@ async fn practice(
         PracticeAction::Pause | PracticeAction::Complete | PracticeAction::FinishSession
     ) {
         instrument::collect_playing(&app).await;
+    }
+    let _instrument = app.instrument_lock.lock().await;
+    if matches!(action, PracticeAction::FinishSession) {
+        instrument::stop_reference(&app).await.map_err(invalid)?;
     }
     let mut model = app.model();
     let state = model.practice(action).map_err(|message| {
@@ -566,6 +669,7 @@ async fn launch_check_in(
     lesson.validate().map_err(invalid)?;
     let _command = app.command_lock.lock().await;
     let _instrument = app.instrument_lock.lock().await;
+    instrument::stop_reference(&app).await.map_err(invalid)?;
     let selection = LessonSelection {
         lesson: Some(lesson),
         exercise_index: 0,

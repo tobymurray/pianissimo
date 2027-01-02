@@ -9,7 +9,8 @@
 //!
 //! It prints `ready`, then `sent MICROSECONDS STATUS DATA1 DATA2` for each message
 //! and `metronome MICROSECONDS` for each press, which gives tests the true timing
-//! to compare a recording against.
+//! to compare a recording against. Reference traffic is logged as `received`
+//! and echoed to exercise the recorder’s input isolation.
 use std::{
     error::Error,
     ffi::CString,
@@ -136,6 +137,31 @@ fn main() -> Result<(), Box<dyn Error>> {
         while seq.input().event_input_pending(true)? > 0 {
             let event = seq.input().event_input()?.into_owned();
             let Some(bytes) = event.get_ext() else {
+                let message = match event.get_type() {
+                    EventType::Noteon | EventType::Noteoff => {
+                        event.get_data::<EvNote>().map(|note| {
+                            let status = if event.get_type() == EventType::Noteon {
+                                0x90
+                            } else {
+                                0x80
+                            };
+                            (status | note.channel, note.note, note.velocity)
+                        })
+                    }
+                    EventType::Controller => event
+                        .get_data::<EvCtrl>()
+                        .map(|ctrl| (0xb0 | ctrl.channel, ctrl.param as u8, ctrl.value as u8)),
+                    _ => None,
+                };
+                if let Some((status, data1, data2)) = message {
+                    if (1..=3).contains(&(status & 0x0f)) {
+                        println!(
+                            "received {} {status} {data1} {data2}",
+                            start.elapsed().as_micros()
+                        );
+                        send(&seq, port, event)?;
+                    }
+                }
                 continue;
             };
             let reply = if bytes.starts_with(&[0xf0, 0x7e]) {

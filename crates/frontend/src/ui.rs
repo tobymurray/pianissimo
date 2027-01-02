@@ -6,6 +6,7 @@ mod loading;
 mod metronome;
 mod practice;
 mod recordings;
+mod reference;
 mod syllabus;
 mod theme;
 
@@ -81,6 +82,7 @@ fn connect(live: Live) {
                         Event::Metronome(metronome) => live.recorder.update(|s| {
                             s.piano = pianissimo_domain::Piano::Ready { metronome };
                         }),
+                        Event::Reference(reference) => live.recorder.update(|s| s.reference = reference),
                         Event::Recording(update) => live.recorder.update(|s| {
                             s.recording = update.active;
                             s.recordings_revision = update.revision;
@@ -244,6 +246,10 @@ pub fn App() -> impl IntoView {
                         <span class="recording-dot"></span><span>"Recording"</span>
                     </Show>
                     </div>
+                    <button class="refresh" type="button"
+                        on:click=move |_| { let _ = window().location().reload(); }>
+                        "Refresh"
+                    </button>
                     <theme::ThemeToggle theme />
                 </div>
             </div>

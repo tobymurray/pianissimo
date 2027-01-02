@@ -5,6 +5,7 @@ use std::collections::HashSet;
 mod assessment;
 mod capture;
 pub mod competency;
+pub mod reference;
 mod session;
 mod take;
 pub use assessment::{Assessment, ExpectedEvent, Improvisation, PitchMatch, Voicing};
@@ -90,6 +91,8 @@ pub struct Recorder {
     /// Token of the practice context the recorder holds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_token: Option<String>,
+    #[serde(default, skip_serializing_if = "reference::State::is_default")]
+    pub reference: reference::State,
 }
 
 impl Default for Recorder {
@@ -100,6 +103,7 @@ impl Default for Recorder {
             recordings_revision: 0,
             exercise_capture: None,
             context_token: None,
+            reference: reference::State::default(),
         }
     }
 }
@@ -360,12 +364,16 @@ impl Exercise {
 }
 
 fn validate_music_xml(xml: &str) -> Result<(), String> {
-    check_text(xml, 192 * 1024, true)?;
+    music_xml_document(xml).map(|_| ())
+}
+
+fn music_xml_document(xml: &str) -> Result<roxmltree::Document<'_>, String> {
+    check_text(xml, 384 * 1024, true)?;
     let document = roxmltree::Document::parse_with_options(
         xml,
         roxmltree::ParsingOptions {
             allow_dtd: false,
-            nodes_limit: 30_000,
+            nodes_limit: 65_000,
             ..Default::default()
         },
     )
@@ -392,7 +400,7 @@ fn validate_music_xml(xml: &str) -> Result<(), String> {
             "MusicXML must be self-contained and may not reference external resources.".into(),
         );
     }
-    Ok(())
+    Ok(document)
 }
 
 pub fn validate_repetitions(count: u16) -> Result<(), String> {
@@ -497,6 +505,7 @@ pub enum Event {
     Snapshot(Box<Snapshot>),
     Piano(Piano),
     Metronome(Metronome),
+    Reference(reference::State),
     Recording(RecordingUpdate),
     LessonChanged {
         selection: LessonSelection,

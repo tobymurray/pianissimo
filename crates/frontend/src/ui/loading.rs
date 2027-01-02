@@ -1,5 +1,5 @@
 use leptos::{html, prelude::*, task::spawn_local};
-use pianissimo_domain::{Lesson, LESSON_LIMIT};
+use pianissimo_domain::{Content, Exercise, Lesson, LESSON_LIMIT};
 use wasm_bindgen_futures::JsFuture;
 
 use crate::accidentals::lesson_text;
@@ -104,14 +104,46 @@ async fn read(file: &web_sys::File) -> Result<Lesson, String> {
     let text = JsFuture::from(file.text()).await;
     let text = text.ok().and_then(|text| text.as_string());
     let text = text.ok_or_else(|| format!("{name} could not be read."))?;
-    let lesson: Lesson = serde_json::from_str(&text).map_err(|error| {
-        let problem = if error.is_data() {
-            "isn't a Pianissimo lesson"
-        } else {
-            "isn't valid JSON"
-        };
-        format!("{name} {problem}: {error}.")
-    })?;
+    let lesson = match name.rsplit_once('.') {
+        Some((title, extension))
+            if extension.eq_ignore_ascii_case("musicxml")
+                || extension.eq_ignore_ascii_case("xml") =>
+        {
+            let title = title.trim().to_owned();
+            Lesson {
+                schema_version: 1,
+                id: None,
+                title: title.clone(),
+                instructions: String::new(),
+                exercises: vec![Exercise {
+                    id: None,
+                    title,
+                    instructions: String::new(),
+                    recording: true,
+                    content: Some(Content::MusicXml {
+                        xml: text,
+                        description: String::new(),
+                    }),
+                    tempo: None,
+                    meter: None,
+                    repetitions: 1,
+                    assessment: None,
+                    skill_ids: vec![],
+                    challenges: vec![],
+                    check_in: None,
+                    practice_ceiling_seconds: None,
+                }],
+            }
+        }
+        _ => serde_json::from_str(&text).map_err(|error| {
+            let problem = if error.is_data() {
+                "isn't a Pianissimo lesson"
+            } else {
+                "isn't valid JSON"
+            };
+            format!("{name} {problem}: {error}.")
+        })?,
+    };
     lesson
         .validate()
         .map_err(|error| format!("{name} can't be used. {error}"))?;
@@ -121,7 +153,7 @@ async fn read(file: &web_sys::File) -> Result<Lesson, String> {
 #[component]
 pub fn LessonInput(file: LessonFile) -> impl IntoView {
     view! {
-        <input type="file" hidden accept=".json,application/json" aria-label="Lesson file"
+        <input type="file" hidden accept=".json,.xml,.musicxml,application/json,application/xml" aria-label="Lesson file"
             node_ref=file.input on:change=move |_| file.read() />
     }
 }

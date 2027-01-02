@@ -46,6 +46,10 @@ pub struct TakeMetadata {
     pub metronome_changes: Vec<MetronomeChange>,
     /// Beat times reported by the instrument. Null if it reports none.
     pub metronome_beats_us: Option<Vec<u64>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reference: Vec<crate::reference::Window>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reference_sources: Vec<crate::reference::Source>,
 }
 
 impl TakeMetadata {

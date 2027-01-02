@@ -6,6 +6,7 @@ default-run = "pianissimo"
 description = "Auto-record MIDI from a Roland FP-10, toggled from the piano's lowest key"
 
 [dependencies]
+alsa = "0.9"
 midir = "0.11.2"
 midly = "0.5"
 piano-sysex = "0.1.0"
@@ -14,7 +15,6 @@ serde_json = "1.0.157"
 pianissimo-domain = { path = "crates/domain" }
 
 [dev-dependencies]
-alsa = "0.9"
 tempfile = "3"
 
 # Aligning a take is slow enough without optimization to hold up the tests.

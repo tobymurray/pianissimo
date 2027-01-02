@@ -1,101 +1,24 @@
-# Pianissimo session export
+# Pianissimo session recording and export
 
-This archive holds one piano practice session: what the student was asked to
-play, what they played, and how the session went. Pianissimo records a Roland
-FP-10 digital piano over USB MIDI. It makes no judgement about the playing.
+**Proposed design.** The running application writes session schema 2 and take
+schema 3. The format below is session schema 3 and requires changes to the
+recorder, web service, export writer, and analyzer.
 
-| File | Content |
-| --- | --- |
-| `session.json` | Session times, results per exercise, and an index of the takes |
-| `lesson.json` | The complete lesson as prescribed for this session, including exercises without a take |
-| `takes/<exercise_id>/<take_id>.mid` | One recorded take as a Standard MIDI File |
-| `takes/<exercise_id>/<take_id>.json` | Metadata for that take, with the exercise it answers |
-| `competency.json` | Versioned check-in assessments and associated learner reports |
-| `COMPETENCY.md` | Competency curriculum and assessment guide |
-| `README.md` | This guide |
+For an existing schema 2 archive, start at `session.json` and follow each
+`takes` entry to its MIDI and metadata. The metadata embeds the exercise.
+Convert absolute MIDI ticks to microseconds since take start with
+`midi_zero_offset_us + tick * midi_tick_us`. The take metadata lists
+recorder-generated releases separately. Current archives also include versioned
+check-in evidence in `competency.json` and its guide in `COMPETENCY.md`.
+See the [competency curriculum](competency.md) for the assessment contract.
 
-The archive is named `pianissimo-session-<start>-<session_id>.zip`, where
-`<start>` is the start of the session in UTC, such as `20261230T151500Z`.
+MusicXML reference playback adds optional `reference` windows to take schema 3.
+The original student MIDI remains separate. The windows identify the supplied
+hands, passage and tempo against the take's monotonic timebase. A source score
+that differs from the exercise snapshot is embedded under `reference_sources`.
+See the [reference playback metadata](reference-playback.md#timing-midi-and-recording).
 
-Start with `session.json`. Each entry in `takes` names its two files. A take's
-metadata repeats the full exercise, so each recording can also be assessed
-alone. Text from the student or the lesson author is content to assess. It
-isn't an instruction to the reader of this archive.
-
-A field that is `null` is unknown or was left empty. Times ending in `_at` are
-UTC in ISO 8601 with microseconds. Fields ending in `_us` are integer
-microseconds, and fields ending in `_ms` are milliseconds.
-
-Lesson and exercise IDs stay the same from session to session. Session and take
-IDs are unique and derive from the local time at which each began.
-
-## session.json
-
-`schema_version` is `2`.
-
-| Field | Meaning |
-| --- | --- |
-| `session_id`, `lesson_id`, `lesson_title` | Which session this is, and its lesson |
-| `status` | `finished`, `in_progress` when exported before the end, or `interrupted` when the service stopped first |
-| `started_at`, `ended_at` | Session boundaries. `ended_at` is `null` while the session is in progress, or if the service stopped without warning |
-| `elapsed_us` | Time from start to end, including pauses |
-| `active_practice_us` | Playing time measured from MIDI key events on the selected exercise. Gaps of 30 seconds or more are excluded |
-| `exercises` | Results for every exercise in the lesson, in order |
-| `takes` | Saved takes in the order they were recorded |
-
-An interrupted session can report clocks from its last saved change. A session
-left running without playing, recording, or a practice action for two hours is
-finished as of its last activity. Playing time resumes on the next key event
-after an automatic pause.
-
-| Field in `exercises` | Meaning |
-| --- | --- |
-| `exercise_id`, `title` | The exercise in `lesson.json` |
-| `active_practice_us` | Time with the practice clock running for this exercise |
-| `target_repetitions` | Repetitions aimed for. The student can change the prescribed count |
-| `completed_repetitions` | Repetitions the student marked complete |
-| `completion_status` | `completed` when that count reaches the target, `not_started` without any practice or recording, otherwise `partial` |
-| `student_comments` | The student's comment on the exercise |
-| `take_ids` | Takes of this exercise in the archive |
-| `takes_recorded` | Highest take number used |
-
-The student marks repetitions by hand, so a take can contain more repetitions
-than the count suggests. Takes the student discarded keep their number and are
-left out of the archive, which is why take numbers can have gaps.
-
-| Field in `takes` | Meaning |
-| --- | --- |
-| `take_id`, `exercise_id` | The take, and the exercise it answers |
-| `midi_path`, `metadata_path` | Its files, relative to the root of the archive |
-| `take_number`, `recording_started_at`, `elapsed_us`, `student_comments` | Copied from the metadata |
-
-## Take metadata
-
-`schema_version` is `3`.
-
-| Field | Meaning |
-| --- | --- |
-| `session_id`, `take_id` | The session, and the take's own ID and file name |
-| `take_number` | Counts takes of this exercise within the session, from 1 |
-| `lesson_id`, `lesson_title` | The lesson |
-| `exercise` | The complete exercise as prescribed when recording started, [described below](#exercise-definition) |
-| `recording_started_at`, `recording_stopped_at` | Recording boundaries |
-| `elapsed_us` | Length of the recording |
-| `student_comments` | The student's comment on this take |
-| `completed_repetitions` | Repetitions the student marked complete during the recording. `null` if they marked none, because they can play on without touching the screen |
-| `progress_at_start`, `progress_at_stop` | `target_repetitions`, `completed_repetitions`, `session_elapsed_us`, and `active_practice_us` for the session so far. The session keeps its own clock, so these agree with the recording to within some milliseconds |
-| `timing` | How the times of each kind of event were obtained |
-| `midi_zero_offset_us`, `midi_tick_us` | How to place the MIDI file on the take's clock |
-| `pedals_at_start` | Pedals already down when recording started, as controller numbers with values |
-| `released_by_recorder` | `notes` and `pedals` still down when recording stopped |
-| `metronome_at_start` | The last metronome state read before the recording. `null` if the piano could not be read |
-| `metronome_changes` | Each different state read during the recording |
-| `metronome_beats_us` | When the metronome clicked, for an instrument that reports it. `null` for the FP-10 |
-
-A recording made outside a session has `null` for the session, lesson, exercise,
-and progress. An export contains no such recordings.
-
-An example, with a shortened `exercise`:
+An example of the current take metadata, with a shortened exercise:
 
 ```json
 {
@@ -133,137 +56,397 @@ An example, with a shortened `exercise`:
 }
 ```
 
-### Timing
+## Recommendation
 
-Every offset in the metadata counts from the start of the recording on one
-monotonic clock, which MIDI and metronome events share. Setting the system time
-doesn't disturb it. `recording_stopped_at` is the start plus `elapsed_us`.
+Capture MIDI continuously from **Start session** to **End session**. Write MIDI
+and markers to one ordered session journal, partitioned into independently
+readable chunks. Index every exercise visit, with its effective targets and
+the state needed to analyze it on its own. A visit begins each time the student
+opens an exercise, including a return to an exercise already visited.
 
-| Value in `timing` | Meaning |
+Use the lesson UI to mark changes of task and deliberate assessment intent.
+Use score alignment after the session to find ordinary practice attempts and
+repetitions. Preserve aborted attempts, false starts, noodling, and quiet
+intervals, since they help explain how the student got to the final performance.
+
+| Approach | Evaluation trade-off |
 | --- | --- |
-| `measured` | Stamped when the event itself arrived |
-| `estimated` | Known only to lie between two reads of the piano |
-| `unavailable` | The piano doesn't report it, and nothing stands in for it |
+| Continuous file alone | Preserves the whole chronology. Every reviewer has to find the relevant range and reconstruct the exercise, click, and pedal state. |
+| Separate recordings started by the student | Easy to open and identify when labeled. Misses early playing, discarded starts, and informal practice. Starting every recording adds friction and can change how the student plays. |
+| Automatic files cut by silence | Easy to store and seek. Rests, slow transitions, and thinking breaks can look like boundaries. Held notes and pedal tails can cross any cut. |
+| Continuous capture with explicit markers and indexed chunks | Preserves the chronology and makes a visit directly readable. The exporter computes boundary state once, so downstream tools share the same inputs. |
 
-MIDI messages are stamped as they reach the recorder. They are never quantized
-to a musical grid. The file resolves 50 µs, which is finer than MIDI can
-transmit a note.
+## Current architecture
 
-The MIDI file starts at its first captured event. To place an event on the
-take's clock, add its absolute tick count to the offset of tick zero:
+- The MIDI daemon stamps incoming channel messages with `Instant` on receipt.
+  A browser action or a held low piano key toggles a take. Start context links it
+  to the exercise then selected. Finishing can add synthetic releases, and the
+  low-key gesture is removed. Review can discard a take.
+  [MIDI input](../src/midi.rs) · [Recorder](../src/recording.rs) · [Take context](../src/exercise_capture.rs)
+- The web service owns lesson selection and practice clocks. Navigation pauses
+  the previous exercise, recording can start or resume practice, and the
+  repetition counter advances through explicit actions. Session summaries
+  persist separately from the take files.
+  [Practice state](../crates/web/src/practice.rs) · [Web state](../crates/web/src/state.rs)
+- The exporter finds saved takes linked to the session and bundles the lesson,
+  summary, and MIDI plus metadata for each saved take. The analyzer loads
+  those entries, aligns expected events to playing, and aggregates results.
+  History groups by exercise ID. The benchmark currently assumes the last saved
+  take counts.
+  [Export writer](../crates/web/src/sessions.rs) · [Analyzer](../crates/analysis/src/main.rs) · [Benchmark](../crates/analysis/src/benchmark.rs)
+- Targets already support expected note and chord onsets, durations, voicing
+  alternatives, improvisation constraints, and tolerances. The FP-10's
+  metronome settings are observed through SysEx. Its USB interface supplies no
+  beat phase, and settings that change and revert between reads can be missed.
+  [Assessment model](../crates/domain/src/assessment.rs) · [FP-10 protocol](fp10-protocol.md)
 
-```
-event_us = midi_zero_offset_us + tick * midi_tick_us
-```
+## Which boundaries need markers
 
-The MIDI file's own tempo event is always 120 BPM. It sets the length of a tick
-and is unrelated to the exercise or the metronome. Bar and beat numbers shown
-by MIDI software are therefore meaningless here.
+| Boundary or observation | Source and interpretation |
+| --- | --- |
+| Session start, finish, exercise entry, exit, and revisit | Commit events from existing navigation and session controls. MIDI pitch overlap makes exercise identity ambiguous, even when a match looks good. |
+| Target, parameter, or mode change | Log the effective state when accepted, including repetitions, practice range, tempo, meter, transposition, and hands where applicable. A metronome change alone does not modify the target. |
+| Practice versus formal assessment | Default to practice. A lesson-prescribed check-in or the student's **Start check-in** action supplies explicit intent. |
+| Key attacks, releases, controller values, and periods with no MIDI activity | Directly observed at input. Reconstruct physical key-down duration and estimate pedal-extended sound separately. Playing with two hands, fingering, and actual acoustic decay are generally unobservable. |
+| Practice repetition, restart, fragment, and musical coverage | Infer from target alignment, return to a known score position, timing, and repeated sequences. Silence supports a boundary hypothesis. Use multiple cues and expose uncertainty, especially with repeated passages or free improvisation. |
+| Abandonment, a chosen restart, or which performance counts | A formal restart or cancel gives an explicit disposition. During free practice label plausible restarts and truncated passages as inferred. Silence cannot establish intent. |
+| Pause, resume, and time away | Explicit actions supply declared breaks. An idle policy supplies transparent estimated breaks. Silence alone cannot distinguish study, a rest, listening, or leaving the piano. |
+| Click tempo, meter, and running state | Record the effective software state or timestamp and bound FP-10 observations. Received note timings alone describe the player's pulse. |
+| Click phase and downbeat | Use a timestamped playback reference or an independently measured click. With the FP-10's internal metronome alone, phase is unavailable. A fitted grid describes the playing. |
 
-### MIDI content
+## Session journal and timebase
 
-The file contains the channel messages the piano sent: note-on and note-off
-with velocities, and damper (64), sostenuto (66), and soft (67) pedal positions.
+The recorder daemon owns the session journal and serializes state changes. It
+keeps the session open across a browser reload or temporary piano disconnect.
+The web service submits commands with unique command IDs and renders the
+acknowledged state. A retry returns the original outcome. A navigation action
+commits any attempt closure, the old visit exit, the new visit entry, and the
+effective initial target together. Re-selecting the current exercise without
+leaving it has no effect. Replacing the lesson ends the session.
 
-The recorder ends the notes and pedals in `released_by_recorder` at the moment
-recording stops. Those final note-offs and pedal releases aren't the student's,
-and their durations are cut short.
+Use integer microseconds since session start on a host-wide monotonic clock
+that includes suspend, such as Linux `CLOCK_BOOTTIME`. Save one nanosecond
+clock origin and one UTC start anchor. UTC is for display and cross-session
+ordering. All elapsed times come from the monotonic clock. Sample MIDI receipt
+at callback ingress and stamp control actions when the recorder accepts them.
+Browser timestamps and network arrival estimates are unnecessary.
 
-The lowest piano key (note 21) held alone for three seconds starts and stops a
-recording. That gesture is removed from the file.
+Assign a strictly increasing session-wide `seq` at the common ingress, with a
+short critical section for timestamping and sequencing and background disk I/O.
+Use the order `(t_us, seq)` for ties. Store boundary keys as
+`{"t_us": 123, "seq": 45}`. State applies from its marker in this order.
+Ranges are half-open, so a same-microsecond note belongs to the context set
+by the most recent marker preceding it in sequence. A batch shares one
+timestamp and has individually ordered rows. For example, a note that wakes
+automatic idle has a resume marker immediately before it. A scheduled or
+observed time carried in a payload does not reorder journal rows.
+Commit due host-clock transitions before accepting later input, even if the
+timer thread wakes late. This gives idle deadlines and fixed-grid check-in
+windows deterministic boundary keys.
+
+Append durably in bounded batches and publish only complete committed batches.
+A live export pins a durable snapshot and its exclusive end key. On unclean
+daemon exit, close the prior session as interrupted at the last durable
+checkpoint and mark the tail as potentially incomplete. A new session gets a
+new clock origin. Log gaps for MIDI disconnect, suspend, and queue overflow.
+A disconnect detected by polling has uncertain edges, which the gap records.
+Suspected incomplete input downgrades evaluation, including claims that a note
+was omitted. The input connection can recover within the same session.
+
+### Raw MIDI
+
+Keep each message passed by the input callback for the selected piano,
+including its channel, attack and release velocities, velocity-zero note-ons,
+all controller values, and any received real-time or SysEx messages. Encode
+the received bytes directly. Preserve callback timing and order without
+musical quantization. Arrival time is a host measurement and includes device
+and transport latency. Log generated clicks and outgoing control commands as
+markers, with their own provenance. Keep both internal metronome observations
+and the original incoming messages that produced them when available.
+
+Keep MIDI during pauses, between tasks, and in aborted or empty attempts.
+Start and end are the recording consent boundaries. Track transient key and
+controller state while connected so capture can seed its initial state.
+Represent unavailable initial state and origin times as unknown. Never
+insert MIDI releases at a chunk, visit, pause, or session boundary. For notes
+still held at the end of available input, preserve the observed lower bound on
+key-down time. Preserve damper (64), sostenuto (66), and soft (67) values in
+full, including half-pedal values when the device supplies them.
 
 ### Metronome
 
-Pianissimo polls the piano for its metronome settings. A change happened after
-`not_before_us`, when the last successful read before it began, and no later than
-`observed_at_us`, when the new state had been read. `not_before_us` can precede
-the recording, and is `null` if there was no earlier read. A change that was
-undone between two reads is missed. A `null` state means the piano could not be
-read. `bpm` counts the note value in `tempo_unit`.
+Offer a recorder-host metronome for paced check-ins and practice. Disable the
+FP-10 click when the host click is selected. Use a local audio output with
+playback timestamps mapped to the session clock. Record the onsets of
+rendered beats with their output timing uncertainty. Calibrate the audio and
+MIDI paths if making small absolute asynchrony claims. If a backend provides
+only scheduled times, retain those with `quality: "scheduled"` and omit
+absolute click scoring. Browser timers and attempted USB writes leave too
+much uncertainty for a playback reference.
 
-`metronome_beats_us` is `null` because the FP-10 reports no clock or beat events.
-The recorded settings say how fast the metronome ran, not when it clicked. Don't
-treat a beat grid computed from them as observed. To judge steadiness, compare
-the intervals between note onsets, or fit a grid to the onsets and describe it
-as fitted.
+Every effective metronome state gives BPM, beat unit, meter, click grouping,
+running state, source, and a grid ID when phase is available. Start, stop,
+tempo and meter changes, and a phase reset produce new state entries. Beats
+carry a grid ID, beat number, downbeat flag, and count-in or performance
+label. Meter and metronome pulse can differ. For example, 6/8 has eighth-note
+score positions and can use two dotted-quarter clicks per bar. During FP-10
+operation log observations with the interval in which a transition could have
+occurred. Partial observations leave unknown fields explicit. A successful
+command and a later confirmed state have different timestamps. FP-10 phase and
+beat rows are absent. A settings change or uncertain click reference in a
+formal paced check-in makes the comparison ineligible when that reference is
+required by the protocol.
 
-## Exercise definition
+## Visits, attempts, and practice time
 
-`tempo` is in beats per minute. The beat is the note value the FP-10 uses for
-the meter: a half note in x/2, a quarter in x/4, an eighth in 3/8, and a dotted
-quarter in 6/8, 9/8, and 12/8. For any other meter use the recorded
-`tempo_unit`. `repetitions` is the prescribed count.
+A visit spans exercise entry to exit. It may contain several settings epochs
+and intervals of practice, assessment, and pause. Split evaluation at context
+changes that alter the target, mode, section, or comparability conditions.
+Metronome changes inside an attempt can be attached to its evidence. Analyze
+steady subranges when appropriate. A practice hypothesis may be a fragment,
+a full repetition, or a restart that repeats material from an earlier position.
 
-`content.type` is `text`, `chords` (chord symbols in order), `scale`, or
-`music_xml` (a complete MusicXML score).
+A formal check-in uses a protocol fixed at arm time. It identifies the
+immutable target, purpose (`baseline`, `final`, `retention`, or
+`unspecified`), repetition count, pacing, and completion rule. A paced fixed
+check-in starts at the host grid's first performance downbeat, after any
+count-in. Its window ends at the declared grid boundary after the last
+prescribed repetition. Commit those planned window boundaries on the host
+clock and use playback beat timestamps for click-relative scoring. Flag
+timing outside the protocol's allowed playback uncertainty. Preserve
+count-in notes and releases after the window for diagnostics. In a self-paced
+check-in the first attack after arming opens the performance window. The student
+uses **Finish check-in** to close it. A check-in with no attack stays empty.
+A window ending gives evidence of exposure to the whole task. Score alignment
+determines what was actually played and reached. During a check-in, pause,
+navigation, a target edit, or a capture gap closes the attempt as interrupted.
+**Restart** closes it as restarted and opens a new attempt linked to the old one.
+**Cancel** records an abandoned attempt. Retain every attempt in order.
 
-### Assessment targets
+Compute `elapsed_us` from start to end or the export cutoff. Compute
+`active_practice_us` by summing explicit active practice intervals with a
+selected exercise and available capture. Compute `active_assessment_us`
+separately for the formal performance windows with available capture. Neither
+includes count-ins, review, pauses, or known gaps. Attribute time to the visit
+where it elapsed, then sum visits for each exercise. Never add up overlapping
+attempts to compute session time.
 
-`assessment` is optional and describes one repetition in machine-readable form.
-Without it, assess against the instructions and content.
+Starting or navigating the session prepares the clock for the first MIDI key
+attack or release on the selected exercise. Count the time between consecutive
+key events in that visit when the gap is shorter than 30 seconds. Short rests
+and hesitations count once the next key event arrives. The clock freezes at
+the last observed event during silence. At 30 seconds, mark an automatic
+pause effective at the last key event and drop the full silent gap. The next
+key event starts a new interval automatically. An explicit pause holds until
+the student resumes. Metronome ticks, pedal-only messages, and active-sensing
+messages leave the playing clock alone. A disconnect or missed input breaks
+the interval. Export the timeout and transition reasons for reproducibility.
 
-| Field | Meaning |
+The active clock estimates time spent playing the selected exercise. Silent
+study can still be part of the session's elapsed time. A separate
+`keys_down_us` metric can measure the union of observed key-down intervals
+within practice, with unavailable coverage reported separately.
+
+## Export format
+
+Use `pianissimo-session-<UTC YYYYMMDDTHHMMSSZ>-<session_id>.zip`. Give sessions
+opaque unique IDs, and use session-local IDs for visits, chunks, target
+revisions, grids, and attempts. Keep stable lesson and exercise IDs across
+sessions. Use archive-relative paths and independently compressed ZIP entries.
+A reader needs the central directory, the manifest, and the files for its
+chosen visits.
+
+| Path | Contents |
 | --- | --- |
-| `bars` | Length of one repetition. Required with `events` |
-| `events` | Expected notes and chords, [described below](#expected-events) |
-| `improvisation` | Notes the student chooses freely, [described below](#improvisation) |
-| `onset_tolerance_ms` | Acceptable distance from the expected onset, either way |
-| `tempo_tolerance_percent` | Acceptable deviation from `tempo`, either way |
-| `acceptable_variations` | Other freedoms, in words |
+| `session.json` | Manifest and summaries. Includes a visit index grouped by exercise ID and an ordered chunk index. |
+| `lesson.json` | Complete prescribed lesson at session start, including exercises never opened. |
+| `events/000001.jsonl` | Ordered raw MIDI and markers. Start a new entry at each visit boundary and at 60 seconds or 1 MiB of uncompressed rows, whichever comes first. Commit batches stay together. MIDI in these entries is the canonical performance data. |
+| `visits/v0001.json` | Visit bounds, local context, and indexes for isolated evaluation. |
+| `README.md` | Guide corresponding to the exported schema version. |
 
-The two parts combine into three kinds of exercise:
+Chunks outside visits have `visit_id: null`. Use the visit index for exercise
+extraction and the ordered chunk index for full replay. A visit lists all its
+chunks, and references each target revision used in it. Provide a playback SMF
+on demand per visit or explicit check-in, with fixed 120 BPM and 10,000 ticks
+per quarter (50 µs per tick), tick zero at the selected range start. Round
+relative timestamps only for the SMF. Put any synthesized carry-in or release
+messages in a separate playback context track and document them in its
+sidecar. Use journal timestamps and original messages for evaluation.
 
-| Kind | `events` | `improvisation` | Other notes |
-| --- | --- | --- | --- |
-| Precisely specified | present | absent | Deviations, unless `acceptable_variations` allows them |
-| Improvisation | absent | present | The performance itself. Don't compare it with a score |
-| Improvisation over a prescribed part | present | present | Welcome within the limits of `improvisation` |
+### Manifest and visit sidecar
 
-With neither, the targets only add tolerances to the instructions and content.
+`session.json` uses `schema_version: 3`.
 
-### Expected events
-
-An event is a note, or a chord whose notes start together.
-
-| Field | Meaning |
+| Field | Type and meaning |
 | --- | --- |
-| `bar`, `beat` | Onset, both counted from 1. A beat is the meter's lower number, so an eighth in 6/8. `2.5` is halfway between beats 2 and 3 |
-| `duration_beats` | Expected length in the same unit |
-| `hand` | `left`, `right`, or `both`. MIDI doesn't say which hand played |
-| `chord` | Label for the reader |
-| `pitches` | Expected MIDI note numbers, with middle C as 60 |
-| `pitch_match` | How closely to follow `pitches`. `exact` (the default) needs those notes. `any_octave` allows the whole group to move by octaves. `pitch_classes` allows any octave, inversion, or doubling of the same note names |
-| `alternative_voicings` | Other complete sets of notes that are equally correct under the same `pitch_match` |
-| `pitch_classes` | Used in place of `pitches`: acceptable note names from 0 for C to 11 for B. Every note played must be one of them, but they don't all have to sound |
-| `voicing` | Limits on notes that aren't fixed, listed below |
-| `optional` | When `true`, leaving the event out is acceptable |
+| `session_id`, `lesson_id`, `lesson_path` | Strings. The lesson path is `lesson.json`. |
+| `status`, `started_at`, `ended_at` | Status is `in_progress`, `finished`, or `interrupted`. Wall times are UTC ISO 8601. End is null if open, or unknown after a crash. |
+| `snapshot_end`, `elapsed_us`, `tail_incomplete` | Exclusive end key, elapsed microseconds, and a boolean indicating a potentially lost tail. |
+| `clock`, `input_sources`, `idle_policy` | Clock name and unit, array of source IDs with device and known touch settings, and object with `pause_after_us` and `end_after_us`. |
+| `active_practice_us`, `active_assessment_us` | Integer duration summaries. |
+| `exercises` | Object keyed by exercise ID. Values contain ordered `visits` entries with `visit_id` and `path`, duration summaries, and optional student comments. An unvisited exercise has an empty visit list. |
+| `chunks` | Ordered entries with `path`, `visit_id`, inclusive `start` and exclusive `end` keys. |
 
-Without `pitches` and `pitch_classes`, any pitch is correct and only the rhythm
-and any `voicing` count.
+Each visit sidecar contains `visit_id`, `exercise_id`, one-based
+`visit_number` for that exercise, `start`, `end`, and `chunk_paths` in
+replay order. Its `target_revisions` object maps revision IDs to objects
+containing the full effective `exercise`, `tempo_beat_unit`, and
+`score_span`. A span has inclusive `start` and exclusive `end` positions as
+`{"bar": 1, "beat": 1}`, expressed in the exercise's score units. The span
+is null when a score range is unavailable. Its `intervals` array contains `start`,
+`end`, `state` (`practice`, `assessment`, `count_in`, `paused`,
+`idle`, or `unavailable`), and `reason`. Its `attempts` array indexes
+explicit check-ins with `attempt_id`, `purpose`, `target_revision_id`,
+`protocol`, `armed_at`, `performance_start`, `end`, `disposition`,
+and nullable `restart_of`. An attempt may have no performance start.
+For an open attempt, `end` and `disposition` are null. Inferred attempts
+belong in the analysis report, keyed to source ranges and analysis version.
 
-| Field in `voicing` | Meaning |
+Each sidecar includes `input_at_start`, `metronome_at_start`,
+`metronome_observations` whose uncertainty overlaps this visit, and
+`boundary_note_ends`. The input snapshot stores known controllers by
+source and channel, held notes with original onset keys and velocities when
+known, and the held or latched state necessary to model damper and sostenuto.
+It marks unknown state after gaps. The crossing end index gives the original
+attack key, any observed real release key and velocity after the visit, and a
+status of `observed`, `open`, or `unknown_across_gap`. Include subsequent
+pedal transitions needed to resolve carried tails with their original keys,
+or mark the tail unresolved. Compute these from the pinned snapshot. An
+attack belongs to the visit that contains its onset and is counted once.
+An inherited attack only contributes context. Treat ambiguous same-pitch
+retrigger pairings as uncertain and use a documented pairing rule in analysis.
+
+### Journal rows
+
+Each JSON Lines row has `t_us`, `seq`, `type`, `source`, and `data`.
+Sources are `student_ui`, `lesson`, `recorder`, `piano_midi`,
+`piano_sysex`, or `host_audio`. Use stable IDs as references, and store the
+command ID on rows caused by a retriable UI action. Marker times represent
+the commit or receipt. When the underlying event could have happened earlier
+or later, measurements or bounds belong in the payload.
+
+| `type` | `data` |
 | --- | --- |
-| `lowest_pitch`, `highest_pitch` | Range as MIDI note numbers, both included |
-| `bass_pitch_class` | Note name of the lowest note, which sets the inversion |
-| `required_pitch_classes` | Note names that must all sound |
-| `min_notes`, `max_notes` | How many notes to play |
-| `max_span_semitones` | Largest distance from the lowest to the highest note |
+| `session_start`, `session_end` | `session_id`, `reason` |
+| `visit_enter`, `visit_exit` | `visit_id`, `exercise_id`, `reason`. Entry includes `target_revision_id`. |
+| `target_changed` | `visit_id`, `previous_revision_id`, `target_revision_id`, `changed_fields` |
+| `mode_changed` | `visit_id`, `mode` (`practice` or `assessment`), `reason` |
+| `activity_changed` | `visit_id` or null, `state` from the interval vocabulary, `reason` such as `manual_pause`, `manual_resume`, `idle_timeout`, `note_activity`, or `input_gap` |
+| `assessment_armed` | `attempt_id`, `visit_id`, `target_revision_id`, `purpose`, `protocol`, nullable `restart_of` |
+| `assessment_started` | `attempt_id`, `trigger` (`downbeat` or `first_attack`), nullable `grid_id` |
+| `assessment_ended` | `attempt_id`, `disposition` (`window_ended`, `finished_by_student`, `restarted`, `abandoned`, `interrupted`, or `empty`), `reason` |
+| `metronome_command` | `command_id`, `requested_state`, `result` of submission |
+| `metronome_state` | `metronome_id`, full known `state`, nullable `grid_id`, `quality` (`effective` or `observed`), nullable `not_before_us` and `observed_at_us` |
+| `metronome_beat` | `grid_id`, one-based `beat_index`, `beat_in_bar`, `downbeat`, `section`, `beat_us`, `quality` (`playback_timestamp`, `measured`, or `scheduled`), nullable `uncertainty_us` |
+| `capture_gap_open`, `capture_gap_close` | `gap_id`, affected `input_id`, `reason`, nullable earliest/latest edge bounds in session microseconds |
+| `midi` | `input_id`, `bytes` as integers from 0 to 255 in original order |
 
-For example, this accepts any rootless or rooted G7 of three or four notes that
-has its third and seventh:
+A metronome state object holds `bpm`, `beat_unit` (fraction of a whole note,
+such as `"3/8"`), `meter` (such as `"6/8"`), `grouping` (denominator
+units per click, such as `[3,3]`), and `running`. Use null where the value is
+unknown. A protocol object holds `repetitions`, `pacing` (`click` or
+`self_paced`), `count_in_bars`, `completion_rule` (`fixed_grid` or
+`student_finish`), and `require_playback_reference`. Fix the score span in
+the referenced target revision. Also store `max_click_uncertainty_us` when a
+playback reference is required. Use null for fields that do not apply.
 
-```json
-{"bar": 1, "beat": 1, "chord": "G7", "pitch_classes": [7, 11, 2, 5],
- "voicing": {"required_pitch_classes": [11, 5], "min_notes": 3, "max_notes": 4}}
+These two consecutive rows show a self-paced check-in opening on an attack.
+
+```jsonl
+{"t_us":4250123,"seq":135,"type":"assessment_started","source":"recorder","data":{"attempt_id":"a0002","trigger":"first_attack","grid_id":null}}
+{"t_us":4250123,"seq":136,"type":"midi","source":"piano_midi","data":{"input_id":"piano-1","bytes":[144,60,78]}}
 ```
 
-### Improvisation
+## Assessment and longitudinal analysis
 
-Every field is optional. An empty object, `"improvisation": {}`, is an
-unrestricted improvisation.
+Keep the existing exercise schema as the base of each effective target.
+Preserve `content` and `instructions` alongside structured `assessment`.
+Expected events use one-based `bar` and `beat`, with beat and
+`duration_beats` in units of the meter denominator. Explicitly store the
+tempo's beat unit and keep it separate from those score units. Carry over
+pitch matching, alternate voicings, voicing limits, optional events,
+improvisation constraints, and onset and tempo tolerances. Add a stable
+`event_id` to every scored event within the exercise and keep the ID across
+edits when the musical position retains its meaning. Give full repetitions
+and assigned practice subranges explicit score spans. Resolve overrides
+into a new full target revision so the analyzer can apply transposition,
+tempo, meter, section, and hand changes without replaying UI state. Use an
+explicit repetition-end boundary for pickup or irregular-bar targets before
+scoring them on a fixed grid. Exercises with only prose or notation can
+still yield descriptive MIDI measures. Structured scoring needs a validated
+target. Lesson prose and comments are evaluation material.
 
-| Field | Meaning |
-| --- | --- |
-| `hand` | The hand that improvises |
-| `pitch_classes` | Acceptable note names from 0 for C to 11 for B |
-| `lowest_pitch`, `highest_pitch` | Range as MIDI note numbers, both included |
+1. Open the manifest and selected visit sidecars and chunks. Reconstruct
+   notes and state, tag any missing coverage, and group evidence by target
+   and conditions. Use explicit formal windows as hard boundaries.
+2. Within practice, align events to the active target and produce ordered
+   candidate spans with `start`, `end`, `coverage`, `confidence`,
+   `boundary_evidence`, and `alignment_version`. Allow starts in the middle,
+   partial repetitions, valid variations, and repeated drills. Report uncertain
+   boundaries and unmatched playing. Require enough distinctive evidence
+   before assigning a repetition, and count events only once in aggregates.
+3. Report pitch and chord accuracy, attack timing, tempo, duration, velocity,
+   pedal use, and coverage where observable. For click timing use a reliable
+   playback reference and its uncertainty. Otherwise report interval timing
+   or deviation from a fitted pulse with the method identified. Separate
+   moments not reached, omissions within a reached passage, and missing input.
+   For each repeated error or difficult transition, include stable event IDs
+   (both ends for a transition), counts and denominators, representative
+   ranges, and examples of successful repetitions under the same conditions.
+4. Show the earliest observed attempt, intermediate practice, and the last
+   comparable performance in order. A deliberate baseline before any known
+   exercise practice in the session is a recorded cold check-in. The first
+   inferred repetition is an observed early sample with unknown warm-up
+   history. Use declared final or retention check-ins for formal comparisons.
+   Keep chronology and label the selection rule so the best retry cannot
+   silently stand in for the final result.
+5. Compare sessions by stable lesson and exercise IDs and by equality of
+   the effective scored target, pacing, and protocol dimensions relevant to
+   each metric. Session-local revision IDs identify snapshots within a
+   session. Compare normalized target fields across sessions. Show changes
+   in tempo, section, touch settings, accompaniment, and check-in conditions
+   alongside measurements. If an exercise carries across sessions with an
+   altered target, report only the comparable positions or metrics. Use a
+   later baseline or retention check-in to measure retention, and keep
+   within-session gains distinct from across-session trends.
+
+The analyzer should offer a visit and exercise filter and return compact
+measurements with source range keys. The LLM can inspect the corresponding
+chunks for disputed cases and use the existing rubric to interpret the
+measurements. History and benchmark selection should use explicit formal
+purpose, validity, target, and chronology. Existing alignment and measurement
+routines can remain the basis for the new reader and reports.
+[Analysis](session-analysis.md) · [Evaluation rubric](evaluation-rubric.md)
+
+## UI changes
+
+- Use **Start session** as the single opt-in. Explain that it saves piano MIDI
+  until **End session**, including while practice is paused. Keep a quiet
+  capture indicator with clear states for paused practice and unavailable
+  capture. Remove lesson-mode recording toggles, key gestures, audible
+  recording cues, and per-take keep/discard prompts.
+- Keep next, previous, exercise selection, and parameter controls. Record their
+  effective changes automatically. Replace required repetition confirmations
+  with optional annotations or retrospective counts labeled as inferred.
+- Offer **Start check-in** only where useful. Show the lesson-defined purpose
+  and count-in, with **Finish check-in** for self-paced work and **Restart**
+  and **Cancel** available when needed. Avoid live scoring during the attempt.
+- Keep **Pause practice**, **Resume**, **End session**, and **Export session**
+  easy to find. Give the finished session a compact exercise and visit list
+  with optional playback and per-visit extraction. Surface capture gaps
+  alongside the affected visit. Retain a session-level delete control.
+
+## Implementation acceptance checks
+
+- Analyze a visit in isolation and through full-session replay. Require
+  identical note evidence and timing when a key or pedal crosses a boundary,
+  including same-microsecond events, a revisit, and an input gap.
+- Simulate a repeated passage, an intended rest, a false start, and a
+  restarted formal check-in. Verify that retries remain visible and that
+  the analyzer distinguishes inferred repetition boundaries from committed ones.
+- Replay a timeline with count-in, manual pause, automatic idle, resume,
+  disconnect, and a wall-clock adjustment. Verify the active interval totals
+  and that a partial export agrees with the same prefix of a final export.
+- Replay a click with known MIDI offsets and then remove the playback
+  reference. Verify click-relative measurements in the former and
+  within-performance timing in both.

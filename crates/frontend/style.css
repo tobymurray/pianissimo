@@ -122,7 +122,7 @@ nav button.current { background: var(--accent-soft); color: var(--accent); }
     gap: 8px 12px;
     min-width: 0;
 }
-.theme-toggle { padding-inline: .8rem; }
+.refresh, .theme-toggle { padding-inline: .8rem; }
 .instrument-status {
     display: flex;
     align-items: center;
@@ -329,7 +329,7 @@ h2, p { margin: 0; }
 
 @media (max-width: 870px) and (orientation: portrait), (max-width: 740px) {
     .masthead-inner { grid-template-columns: 1fr 1fr; }
-    .masthead nav { grid-row: 2; grid-column: 1 / -1; justify-content: center; }
+    .masthead nav { grid-row: 2; grid-column: 1 / -1; justify-content: center; flex-wrap: wrap; }
 }
 @media (max-width: 590px) {
     .masthead-inner, main { padding-left: 12px; padding-right: 12px; }
@@ -389,3 +389,28 @@ h2, p { margin: 0; }
 .syllabus-table th span, .syllabus-table td span { display: block; color: var(--muted); }
 .syllabus-table td button { display: inline-block; margin: .3rem .35rem 0 0; }
 .syllabus-evidence { display: grid; gap: .15rem; }
+
+.reference-player {
+    padding: .75rem;
+    border: 1px solid var(--line, #939598);
+    border-radius: .65rem;
+    margin-block: .75rem;
+}
+.reference-bar, .reference-settings {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .55rem .75rem;
+}
+.reference-settings { margin-block: .55rem; align-items: end; }
+.reference-settings label { display: grid; gap: .2rem; font-size: .875rem; }
+.reference-settings .reference-toggle { display: flex; align-items: center; min-height: 44px; }
+.reference-player button, .reference-settings select, .reference-settings input[type=number] { min-height: 44px; }
+.reference-settings input[type=number] { width: 8rem; }
+.reference-settings input[type=checkbox] { width: 1.25rem; height: 1.25rem; }
+.reference-settings input[type=range] { width: 6rem; min-height: 44px; }
+.reference-bar progress { flex: 1 1 7rem; max-width: 20rem; }
+.reference-time { font-variant-numeric: tabular-nums; }
+.reference-role { margin: .35rem 0; }
+.reference-player .practice-feedback:empty { display: none; }
+.reference-measure-highlight { fill: #568cdb; fill-opacity: .2; pointer-events: none; }

@@ -67,7 +67,10 @@ pub fn score_take(metadata: &TakeMetadata, midi: &[u8], performed_at: i64) -> Op
         && moments.len() >= 2
         && moments.windows(2).all(|p| p[0].step < p[1].step)
         && target_matches;
-    let outcome = if !compatible {
+    let outcome = if !metadata.reference.is_empty() {
+        metrics.failures.push("reference_playback".into());
+        Outcome::Insufficient
+    } else if !compatible {
         metrics.failures.push("effective_target_mismatch".into());
         Outcome::Insufficient
     } else if let Ok(performance) = Performance::read(midi, metadata) {

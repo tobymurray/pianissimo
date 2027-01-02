@@ -35,14 +35,20 @@ const TOGETHER_US: f64 = 40_000.0;
 
 pub fn take(metadata: &TakeMetadata, performance: &Performance) -> TakeReport {
     let exercise = metadata.exercise.as_ref();
-    let assessment = exercise.and_then(|exercise| exercise.assessment.as_ref());
-    let mut score = exercise
-        .and_then(|exercise| Score::new(exercise.assessment.as_ref()?, exercise.meter.as_deref()?));
+    // A whole-exercise rubric can count the supplied hand as missing. Only
+    // apply it to an unaccompanied take.
+    let assessment = exercise
+        .filter(|_| metadata.reference.is_empty())
+        .and_then(|exercise| exercise.assessment.as_ref());
+    let mut score =
+        exercise.and_then(|exercise| Score::new(assessment?, exercise.meter.as_deref()?));
     let improvisation = assessment.and_then(|assessment| assessment.improvisation.as_ref());
     let notes: Vec<&Note> = performance.notes.iter().collect();
 
     let mut prescribed = None;
-    let mut unavailable = None;
+    let mut unavailable = (!metadata.reference.is_empty()).then(|| {
+        "The take includes reference playback. See the per-window reference measurements.".into()
+    });
     let mut free = improvisation.map(|_| notes.clone());
     let mut played = None;
     let mut groups = Vec::new();
@@ -137,6 +143,7 @@ pub fn take(metadata: &TakeMetadata, performance: &Performance) -> TakeReport {
         pedal: pedal(performance, played.as_ref().map(|(changes, _)| changes)),
         prescribed,
         prescribed_unavailable: unavailable,
+        reference: crate::reference::measure(metadata, performance),
         improvisation: improvisation
             .zip(free)
             .map(|(limits, notes)| improvised(limits, &notes, beats)),

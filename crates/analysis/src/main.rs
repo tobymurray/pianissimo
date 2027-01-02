@@ -10,6 +10,7 @@ mod history;
 mod measure;
 use pianissimo_analysis::performance;
 mod profile;
+mod reference;
 mod report;
 mod score;
 #[cfg(test)]

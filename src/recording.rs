@@ -21,6 +21,7 @@ pub struct Take {
     pub start: Instant,
     pub start_wall: ZonedDateTime,
     pub stop: Instant,
+    pub reference: crate::reference_playback::TakeReference,
     events: Vec<Event>,
     pedals_at_start: BTreeMap<u8, u8>,
     released: RecorderReleases,
@@ -318,6 +319,7 @@ impl Recorder {
             start: self.rec_start,
             start_wall: self.rec_start_wall.clone(),
             stop: now,
+            reference: Default::default(),
             events: std::mem::take(&mut self.events),
             pedals_at_start: std::mem::take(&mut self.pedals_at_start),
             released,
@@ -414,6 +416,8 @@ pub fn save(
         metronome_at_start: observations.at_start(take.start),
         metronome_changes: observations.changes(take.start),
         metronome_beats_us: None,
+        reference: take.reference.windows,
+        reference_sources: take.reference.sources,
     };
     let result = (|| {
         smf.write_std(&mut file)?;
@@ -608,6 +612,7 @@ mod tests {
         let take = Take {
             start: now,
             stop: now,
+            reference: Default::default(),
             start_wall: start,
             events: Vec::new(),
             pedals_at_start: BTreeMap::new(),

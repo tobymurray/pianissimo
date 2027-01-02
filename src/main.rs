@@ -37,6 +37,7 @@ mod metronome;
 mod metronome_log;
 mod midi;
 mod recording;
+mod reference_playback;
 
 use std::env;
 use std::path::PathBuf;
@@ -118,6 +119,7 @@ fn run_session(
     requests: &control::Requests,
     observed: &control::Observed,
     playing: &control::Playing,
+    reference_requests: &reference_playback::Requests,
     last_saved: &mut Option<(PathBuf, Instant)>,
     capture: &mut exercise_capture::Capture,
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -145,6 +147,16 @@ fn run_session(
         log(&format!("metronome worker failed to start: {error}"));
     }
 
+    let reference_history = Arc::new(Mutex::new(reference_playback::History::default()));
+    let reference_worker = reference_playback::start(
+        connection.output(),
+        observed.clone(),
+        reference_history.clone(),
+        reference_requests,
+    );
+    if let Err(error) = &reference_worker {
+        log(&format!("reference worker failed to start: {error}"));
+    }
     let mut last_check = Instant::now();
     loop {
         let shutdown = SHUTDOWN.load(Ordering::SeqCst);
@@ -190,6 +202,7 @@ fn run_session(
             let observations = match toggle {
                 Toggle::Started => {
                     metronome_log.start();
+                    reference_history.lock().unwrap().begin();
                     capture.begin(now);
                     Observations::default()
                 }
@@ -208,13 +221,20 @@ fn run_session(
                         observed.exercise_capture = Some(ExerciseCapture::Recording { exercise });
                     }
                 }
-                connection.chirp(&CHIRP_RISING);
+                if !observed.lock().unwrap().reference.active() {
+                    connection.chirp(&CHIRP_RISING);
+                }
             }
             Toggle::StoppedEmpty | Toggle::Stopped(_) => {
                 let link = capture.active_link();
                 let mut saved = false;
-                let outcome = if let Toggle::Stopped(take) = toggle {
+                let outcome = if let Toggle::Stopped(mut take) = toggle {
                     let practice = capture.finish(take.stop);
+                    take.reference = reference_history.lock().unwrap().take(
+                        take.start,
+                        take.stop,
+                        practice.as_ref().map(|practice| &practice.exercise),
+                    );
                     match recording::save(&cfg.rec_dir, *take, &observations, practice.as_ref()) {
                         Ok(path) => {
                             log(&format!("recording STOPPED -> {}", path.display()));
@@ -239,7 +259,9 @@ fn run_session(
                         }
                     }
                 } else {
-                    capture.finish(Instant::now());
+                    let now = Instant::now();
+                    reference_history.lock().unwrap().take(now, now, None);
+                    capture.finish(now);
                     link.map(|exercise| ExerciseCapture::Empty { exercise })
                 };
                 {
@@ -252,7 +274,7 @@ fn run_session(
                         observed.exercise_capture = outcome;
                     }
                 }
-                if !shutdown && !disconnected {
+                if !shutdown && !disconnected && !observed.lock().unwrap().reference.active() {
                     connection.chirp(&CHIRP_FALLING);
                 }
             }
@@ -295,6 +317,10 @@ fn run_session(
         }
         if shutdown || disconnected {
             requests.lock().unwrap().take();
+            reference_requests.lock().unwrap().take();
+            if let Ok(reference_worker) = reference_worker {
+                let _ = reference_worker.join();
+            }
             drop(connection);
             playing.lock().unwrap().clear();
             if let Ok(worker) = worker {
@@ -337,6 +363,7 @@ fn main() {
     let requests = control::Requests::default();
     let observed = control::Observed::default();
     let playing = control::Playing::default();
+    let reference_requests = reference_playback::Requests::default();
     observed.lock().unwrap().piano = pianissimo_domain::Piano::Disconnected;
     let (mut capture, capture_sender) = exercise_capture::Capture::new();
     let _server = match control::Server::start(
@@ -344,6 +371,7 @@ fn main() {
         capture_sender,
         observed.clone(),
         playing.clone(),
+        reference_requests.clone(),
     ) {
         Ok(server) => Some(server),
         Err(e) => {
@@ -369,6 +397,7 @@ fn main() {
             &requests,
             &observed,
             &playing,
+            &reference_requests,
             &mut last_saved,
             &mut capture,
         ) {

@@ -79,6 +79,10 @@ Open the URL printed by deployment in Safari on the same LAN. To pin it, tap
 tap **Add**. The setup guide covers LAN settings, lesson examples, and test
 commands. [Practice interface and agent API](docs/practice-web.md)
 
+Load a MusicXML score to listen through the FP-10, loop a passage, or record
+one hand with the other supplied by Pianissimo.
+[MusicXML reference playback](docs/reference-playback.md)
+
 ## Configuration (env / unit file)
 
 | Variable | Default | Meaning |

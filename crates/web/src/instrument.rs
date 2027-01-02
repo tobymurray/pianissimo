@@ -105,6 +105,30 @@ pub async fn apply_exercise_tempo(app: &App) {
     }
 }
 
+pub async fn reference(
+    path: &Path,
+    command: &pianissimo_domain::reference::DaemonCommand,
+) -> Result<(), String> {
+    let payload = serde_json::to_string(command).map_err(|error| error.to_string())?;
+    send(path, &format!("reference {payload}")).await
+}
+
+/// Called under the instrument lock before committing a different exercise.
+pub async fn stop_reference(app: &App) -> Result<(), String> {
+    if app.model().recorder.reference.exercise_id.is_some() {
+        reference(
+            &app.daemon,
+            &pianissimo_domain::reference::DaemonCommand::Stop,
+        )
+        .await?;
+        let observation = observe(&app.daemon)
+            .await
+            .map_err(|error| error.to_string())?;
+        app.model().observe_instrument(observation);
+    }
+    Ok(())
+}
+
 pub async fn capture(path: &Path, command: &CaptureCommand) -> Result<(), String> {
     let payload = serde_json::to_string(command).map_err(|error| error.to_string())?;
     send(path, &format!("capture {payload}")).await

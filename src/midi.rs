@@ -2,6 +2,7 @@ use std::cell::Cell;
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use alsa::seq::{Addr, PortSubscribeIter, QuerySubsType, Seq};
 use midir::{Ignore, MidiInput, MidiInputConnection, MidiOutput, MidiOutputConnection};
 
 use crate::{control::Playing, log, recording};
@@ -13,12 +14,15 @@ const REPLY_TIMEOUT: Duration = Duration::from_millis(200);
 
 pub struct Connection {
     _input: MidiInputConnection<()>,
-    port_id: String,
+    piano: Addr,
     output: Output,
 }
 
 #[derive(Clone)]
-pub struct Output(Arc<Mutex<MidiOutputConnection>>);
+pub struct Output {
+    connection: Arc<Mutex<MidiOutputConnection>>,
+    reference_sent: Arc<Mutex<Option<Instant>>>,
+}
 
 pub struct SysEx {
     input: mpsc::Receiver<Vec<u8>>,
@@ -42,6 +46,7 @@ impl Connection {
             return Ok(None);
         };
         let port_id = port.id();
+        let piano = port_id.parse()?;
         let name = input.port_name(&port)?;
         let out = MidiOutput::new("pianissimo-out")?;
         let out_port = out
@@ -49,9 +54,11 @@ impl Connection {
             .into_iter()
             .find(|p| p.id() == port_id)
             .ok_or("piano present as input but not as output")?;
-        let output = Output(Arc::new(Mutex::new(
-            out.connect(&out_port, "pianissimo-out")?,
-        )));
+        let output = Output {
+            connection: Arc::new(Mutex::new(out.connect(&out_port, "pianissimo-out")?)),
+            reference_sent: Arc::default(),
+        };
+        let reference_sent = output.reference_sent.clone();
         let (tx, rx) = mpsc::sync_channel(64);
         let _input = input.connect(
             &port,
@@ -64,6 +71,15 @@ impl Connection {
                         let _ = tx.try_send(message.to_vec());
                     }
                 } else if let Some((channel, msg)) = recording::parse(message) {
+                    if (crate::reference_playback::FIRST_CHANNEL
+                        ..=crate::reference_playback::LAST_CHANNEL)
+                        .contains(&channel)
+                        && reference_sent.lock().unwrap().is_some_and(|sent| {
+                            at.saturating_duration_since(sent) < Duration::from_millis(500)
+                        })
+                    {
+                        return;
+                    }
                     if matches!(
                         msg,
                         midly::MidiMessage::NoteOn { .. } | midly::MidiMessage::NoteOff { .. }
@@ -84,7 +100,7 @@ impl Connection {
         Ok(Some((
             Self {
                 _input,
-                port_id,
+                piano,
                 output,
             },
             sysex,
@@ -92,9 +108,24 @@ impl Connection {
     }
 
     pub fn port_present(&self) -> bool {
-        MidiInput::new("pianissimo-probe").map_or(true, |probe| {
-            probe.ports().iter().any(|p| p.id() == self.port_id)
-        })
+        // Port numbers can be reused after a fast USB reconnect. Check the
+        // actual subscriptions, which ALSA drops when the instrument goes away.
+        let Ok(probe) = Seq::open(None, Some(alsa::Direction::Capture), true) else {
+            return true;
+        };
+        let is_recorder = |addr: Addr, expected: &str| {
+            probe
+                .get_any_client_info(addr.client)
+                .is_ok_and(|client| client.get_name().is_ok_and(|name| name == expected))
+        };
+        PortSubscribeIter::new(&probe, self.piano, QuerySubsType::READ)
+            .any(|link| is_recorder(link.get_dest(), "pianissimo-in"))
+            && PortSubscribeIter::new(&probe, self.piano, QuerySubsType::WRITE)
+                .any(|link| is_recorder(link.get_sender(), "pianissimo-out"))
+    }
+
+    pub fn output(&self) -> Output {
+        self.output.clone()
     }
 
     pub fn chirp(&self, notes: &[u8]) {
@@ -108,8 +139,13 @@ impl Connection {
 }
 
 impl Output {
+    pub fn reference(&self, bytes: &[u8]) -> Result<(), String> {
+        *self.reference_sent.lock().unwrap() = Some(Instant::now());
+        self.send(bytes)
+    }
+
     fn send(&self, bytes: &[u8]) -> Result<(), String> {
-        self.0
+        self.connection
             .lock()
             .unwrap()
             .send(bytes)

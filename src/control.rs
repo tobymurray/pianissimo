@@ -14,9 +14,9 @@ use pianissimo_domain::{
 use piano_sysex::fp10::{Meter, Tempo, Volume};
 use serde_json::{json, Value};
 
-use crate::exercise_capture;
 use crate::metronome::{state_json, Command, Request};
 use crate::SHUTDOWN;
+use crate::{exercise_capture, reference_playback};
 
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(6);
 const IO_TIMEOUT: Duration = Duration::from_millis(500);
@@ -99,6 +99,7 @@ impl Server {
         capture: mpsc::SyncSender<exercise_capture::Request>,
         observed: Observed,
         playing: Playing,
+        reference: reference_playback::Requests,
     ) -> io::Result<Self> {
         let path = socket_path()?;
         let parent = path.parent().unwrap();
@@ -141,7 +142,8 @@ impl Server {
                 while !SHUTDOWN.load(std::sync::atomic::Ordering::SeqCst) {
                     match listener.accept() {
                         Ok((stream, _)) => {
-                            let _ = serve(stream, &requests, &capture, &observed, &playing);
+                            let _ =
+                                serve(stream, &requests, &capture, &observed, &playing, &reference);
                         }
                         Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
                             std::thread::sleep(Duration::from_millis(20));
@@ -252,6 +254,7 @@ fn serve(
     capture: &mpsc::SyncSender<exercise_capture::Request>,
     observed: &Observed,
     playing: &Playing,
+    reference: &reference_playback::Requests,
 ) -> io::Result<()> {
     let line = read_command(&mut stream);
     stream.set_write_timeout(Some(IO_TIMEOUT))?;
@@ -279,27 +282,25 @@ fn serve(
         };
         return writeln!(stream, "{reply}");
     }
+    if let Some(payload) = line
+        .as_deref()
+        .ok()
+        .and_then(|line| line.strip_prefix("reference "))
+    {
+        let result = send_reference(payload, reference, requests, observed);
+        let reply = match result {
+            Ok(state) => json!({"ok": true, "state": state}),
+            Err(message) => json!({"ok": false, "error": message}),
+        };
+        return writeln!(stream, "{reply}");
+    }
     let result = line.and_then(|line| parse(&line)).and_then(|command| {
-        let queue = requests
-            .lock()
-            .unwrap()
-            .clone()
-            .ok_or("piano disconnected")?;
-        let (reply, response) = mpsc::channel();
-        let deadline = Instant::now() + COMMAND_TIMEOUT;
-        queue
-            .try_send(Request {
-                command,
-                reply,
-                deadline,
-            })
-            .map_err(|e| match e {
-                mpsc::TrySendError::Full(_) => "metronome busy",
-                mpsc::TrySendError::Disconnected(_) => "piano disconnected",
-            })?;
-        response
-            .recv_timeout(COMMAND_TIMEOUT)
-            .map_err(|_| "piano disconnected or metronome command timed out")?
+        if matches!(command, Command::Running(true) | Command::Toggle)
+            && observed.lock().unwrap().reference.active()
+        {
+            return Err("Stop the reference before starting the piano metronome.".into());
+        }
+        send_metronome(requests, command)
     });
     let reply = match result {
         Ok(state) => json!({"ok": true, "state": state_json(state)}),
@@ -307,6 +308,62 @@ fn serve(
     };
     stream.set_write_timeout(Some(IO_TIMEOUT))?;
     writeln!(stream, "{reply}")
+}
+
+fn send_metronome(requests: &Requests, command: Command) -> crate::metronome::Reply {
+    let queue = requests
+        .lock()
+        .unwrap()
+        .clone()
+        .ok_or("piano disconnected")?;
+    let (reply, response) = mpsc::channel();
+    queue
+        .try_send(Request {
+            command,
+            reply,
+            deadline: Instant::now() + COMMAND_TIMEOUT,
+        })
+        .map_err(|_| "Metronome busy or piano disconnected.")?;
+    response
+        .recv_timeout(COMMAND_TIMEOUT)
+        .map_err(|_| "Piano disconnected or metronome command timed out.")?
+}
+
+fn send_reference(
+    payload: &str,
+    requests: &reference_playback::Requests,
+    metronome: &Requests,
+    observed: &Observed,
+) -> Result<pianissimo_domain::reference::State, String> {
+    use pianissimo_domain::reference::DaemonCommand;
+    let command: DaemonCommand =
+        serde_json::from_str(payload).map_err(|error| error.to_string())?;
+    let queue = requests
+        .lock()
+        .unwrap()
+        .clone()
+        .ok_or("Piano disconnected.")?;
+    let needs_click_stop = matches!(command, DaemonCommand::Play { .. } | DaemonCommand::Resume)
+        && observed
+            .lock()
+            .unwrap()
+            .piano
+            .metronome()
+            .is_some_and(|click| click.running);
+    if needs_click_stop {
+        send_metronome(metronome, Command::Running(false))?;
+    }
+    let (reply, response) = mpsc::channel();
+    queue
+        .try_send(reference_playback::Request {
+            command,
+            reply,
+            deadline: Instant::now() + COMMAND_TIMEOUT,
+        })
+        .map_err(|_| "Reference player busy or piano disconnected.")?;
+    response
+        .recv_timeout(COMMAND_TIMEOUT)
+        .map_err(|_| "Piano disconnected or playback command timed out.")?
 }
 
 fn capture_command(payload: &str) -> Result<exercise_capture::Command, String> {

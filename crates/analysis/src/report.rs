@@ -64,6 +64,8 @@ pub struct TakeReport {
     pub prescribed: Option<Prescribed>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub prescribed_unavailable: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub reference: Vec<crate::reference::WindowReport>,
     pub improvisation: Option<Improvised>,
 }
 

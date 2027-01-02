@@ -318,6 +318,9 @@ impl Model {
 
     pub fn observe_recorder(&mut self, next: Recorder) {
         let previous = std::mem::replace(&mut self.recorder, next.clone());
+        if previous.reference != next.reference {
+            self.publish(Event::Reference(next.reference.clone()));
+        }
         if previous.recording || next.recording {
             self.last_activity = Instant::now();
         }

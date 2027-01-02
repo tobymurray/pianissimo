@@ -176,11 +176,15 @@ async function endOfLesson() {
     await button("← Back to the exercises").click();
     await heading("Two notes");
 
-    // Opening the end stops the clock and leaves the session open.
+    // Opening the end pauses the session without marking an exercise as played
+    // when the browser test did not send any student MIDI.
     await button("Start practice").click();
     await button("Pause").waitFor();
+    const paused = page.waitForResponse((response) => response.url() === api("/practice")
+        && response.request().method() === "POST" && response.request().postDataJSON()?.action === "pause");
     await button("Finish").click();
-    await shows("Not played,Played");
+    await paused;
+    await shows("Not played,Not played");
     assert.equal((await practice()).phase, "paused");
     assert.equal((await practice()).session_running, true);
     assert.equal(await rows.count(), 2);
@@ -194,7 +198,7 @@ async function endOfLesson() {
     assert.equal((await context.request.get(new URL(href, target).href)).status(), 200);
     await page.reload();
     await heading("Session complete");
-    await shows("Not played,Played");
+    await shows("Not played,Not played");
 
     // Going back to look around doesn't start anything.
     await button("← Back to the exercises").click();
@@ -206,7 +210,7 @@ async function endOfLesson() {
     await button("Start new session").click();
     await button("End session").click();
     await heading("Session complete");
-    await shows("Played,Not played");
+    await shows("Not played,Not played");
     await button("Start new session").click();
     await heading("Four steady beats");
     await button("Pause").waitFor();
@@ -346,7 +350,11 @@ try {
     await assertTheme("dark");
     await page.getByRole("button", { name: "Switch to light theme" }).click();
     await assertTheme("light");
-    await page.reload();
+    await Promise.all([
+        page.waitForEvent("domcontentloaded"),
+        page.getByRole("button", { name: "Refresh", exact: true }).click(),
+    ]);
+    assert.equal(await page.evaluate(() => performance.getEntriesByType("navigation")[0].type), "reload");
     await assertTheme("light");
     await page.getByRole("button", { name: "Switch to dark theme" }).click();
     await assertTheme("dark");
