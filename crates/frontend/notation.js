@@ -13,6 +13,32 @@ export function refreshScoreTheme(container) {
     scores.get(container)?.draw?.();
 }
 
+function reserveRehearsalSpace(score) {
+    const calculator = score.GraphicSheet.GetCalculator;
+    const placeRehearsals = calculator.calculateRehearsalMarks.bind(calculator);
+    calculator.calculateRehearsalMarks = () => {
+        placeRehearsals();
+        // OSMD 1.9.2 adds the VexFlow boxes without accounting for them in its skyline.
+        for (const system of calculator.musicSystems) {
+            for (const staff of system.StaffLines) {
+                const skyline = staff.SkyBottomLineCalculator;
+                const top = Math.min(0, skyline.getSkyLineMin());
+                let hasRehearsal = false;
+                for (const measure of staff.Measures) {
+                    const stave = measure.getVFStave?.();
+                    for (const mark of stave?.getModifiers(undefined, "stavesection") ?? []) {
+                        // VexFlow anchors these boxes to its top text line, in SVG units.
+                        const anchor = stave.getYForTopText(3) - stave.getYForLine(0) + 19;
+                        mark.setShiftY(top * 10 - anchor - 6);
+                        hasRehearsal = true;
+                    }
+                }
+                if (hasRehearsal) skyline.updateSkyLineInRange(0, staff.PositionAndShape.Size.width, top - 3);
+            }
+        }
+    };
+}
+
 // The validated, inline MusicXML is parsed as XML and never inserted as HTML.
 export async function renderScore(container, xml) {
     scores.get(container)?.resize?.disconnect();
@@ -23,6 +49,11 @@ export async function renderScore(container, xml) {
     if (document.documentElement.localName !== "score-partwise" || document.querySelector("parsererror")) {
         throw new Error("The score could not be parsed.");
     }
+    // Use a bracket for sustain pedal directions in the display copy of the score.
+    for (const pedal of document.querySelectorAll("direction-type > pedal")) {
+        pedal.setAttribute("line", "yes");
+        pedal.setAttribute("sign", "no");
+    }
     const score = new window.opensheetmusicdisplay.OpenSheetMusicDisplay(container, {
         backend: "svg",
         autoResize: false,
@@ -31,11 +62,17 @@ export async function renderScore(container, xml) {
         drawComposer: false,
         drawCredits: false,
         drawPartNames: false,
-        drawingParameters: "compacttight",
+        drawMeasureNumbersOnlyAtSystemStart: true,
+        drawingParameters: "compact",
     });
+    const rules = score.EngravingRules;
+    rules.MinSkyBottomDistBetweenStaves = 2;
+    rules.PageLeftMargin = 2.5;
+    rules.PageRightMargin = 2.5;
     await score.load(document);
     // Another score can take over while this one loads.
     if (!container.isConnected || scores.get(container) !== current) return;
+    if (document.querySelector("direction-type > rehearsal")) reserveRehearsalSpace(score);
     let width = -1;
     let ink;
     let rectangle;

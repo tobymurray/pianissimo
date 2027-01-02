@@ -32,7 +32,19 @@ try {
     const control = (name, tab = page) => tab.getByRole("button", { name, exact: true });
     const choice = (name, tab = page) => tab.getByRole("combobox", { name, exact: true });
     const flag = (name) => page.getByRole("checkbox", { name, exact: true });
+    const checkScoreLayout = async () => {
+        const svg = page.locator(".notation svg").first();
+        const section = svg.getByText("Intro", { exact: true });
+        const direction = svg.getByText("Flowing", { exact: true }).first();
+        await section.waitFor();
+        const [scoreBox, sectionBox, directionBox] = await Promise.all([
+            svg.boundingBox(), section.boundingBox(), direction.boundingBox(),
+        ]);
+        assert.ok(sectionBox.y >= scoreBox.y, "The section label must fit inside the score.");
+        assert.ok(sectionBox.y + sectionBox.height < directionBox.y, "The section label must clear the direction.");
+    };
     await control("Play reference", peer).waitFor();
+    await checkScoreLayout();
     await choice("Pianissimo plays").selectOption("left");
     await choice("Tempo").selectOption("50");
     await flag("Loop").check();
@@ -68,6 +80,7 @@ try {
         await page.setViewportSize({ width, height });
         await control("Previous exercise").click();
         await choice("Pianissimo plays").waitFor();
+        await checkScoreLayout();
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false);
         await control("Next exercise").click();
     }
